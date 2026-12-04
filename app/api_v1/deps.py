@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+import asyncio
+import difflib
+from pathlib import Path
+from typing import Any, Callable, TypeVar
+from urllib.parse import urlparse
+
+from fastapi import Depends, HTTPException, Request
+
+from ..security import ensure_csrf, require_api_auth, verify_csrf
+from ..settings import settings
+from ..store import ConfigError
+
+T = TypeVar("T")
+
+NAVIGATION_ICONS: dict[str, str] = {
+    "grid": "网格",
+    "server": "服务器",
+    "mail": "邮件",
+    "chat": "聊天",
+    "activity": "监控",
+    "globe": "网页",
+    "home": "首页",
+    "star": "常用",
+}
+
+
+async def run_io(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    return await asyncio.to_thread(func, *args, **kwargs)
+
+
+def api_auth(request: Request) -> None:
+    require_api_auth(request)
+
+
+def api_csrf(request: Request, _: None = Depends(api_auth)) -> None:
+    token = request.headers.get("x-csrf-token", "")
+    verify_csrf(request, token)
+
+
+def api_actor(request: Request) -> str:
+    return str(request.session.get("username") or "admin")
+
+
+def validate_safe_url(value: str, *, allow_relative: bool = True, field_label: str = "URL") -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    parsed = urlparse(text)
+    if parsed.scheme:
+        if parsed.scheme.lower() not in {"http", "https"}:
+            raise ConfigError(f"{field_label} 仅支持 http:// 或 https:// 协议。")
+        return text
+    if allow_relative:
+        lower = text.lower().lstrip()
+        if lower.startswith(("javascript:", "vbscript:", "data:")):
+            raise ConfigError(f"{field_label} 包含不安全的协议前缀。")
+        return text
+    raise ConfigError(f"{field_label} 必须是完整的 http:// 或 https:// 地址。")
+
+
+def same_origin_url(left: str, right: str) -> bool:
+    if not left or not right:
+        return False
+    a = urlparse(left.strip())
+    b = urlparse(right.strip())
+    if a.scheme.lower() != b.scheme.lower():
+        return False
+    if (a.hostname or "").lower() != (b.hostname or "").lower():
+        return False
+    default_ports = {"http": 80, "https": 443}
+    return (a.port or default_ports.get(a.scheme.lower())) == (b.port or default_ports.get(b.scheme.lower()))
+
+
+def safe_config_file_path(rel_path: str) -> str:
+    raw = str(rel_path or "").strip()
+    if not raw or Path(raw).is_absolute():
+        raise ConfigError("TLS 证书路径必须是配置目录内的相对路径。")
+    config_root = settings.config_dir.resolve()
+    resolved = (config_root / raw).resolve()
+    try:
+        resolved.relative_to(config_root)
+    except ValueError as exc:
+        raise ConfigError("TLS 证书路径不能越出 Homepage 配置目录。") from exc
+    return str(resolved)
+
+
+def first_pair(entry: Any) -> tuple[str, Any]:
+    if not isinstance(entry, dict) or not entry:
+        raise ConfigError("YAML 条目必须是单键映射。")
+    key = next(iter(entry))
+    return str(key), entry[key]
+
+
+def unified_diff_text(before: str, after: str, filename: str) -> tuple[bool, str]:
+    before_lines = before.splitlines()
+    after_lines = after.splitlines()
+    changed = before_lines != after_lines
+    diff = "\n".join(
+        difflib.unified_diff(
+            before_lines,
+            after_lines,
+            fromfile=f"{filename} (当前)",
+            tofile=f"{filename} (保存后)",
+            lineterm="",
+        )
+    )
+    return changed, diff or "无实际变化。"
+
+
+def navigation_script_for_settings(data: dict[str, Any], current_custom_js: str) -> str | None:
+    from ..composer import layout_mapping
+
+    start = "/* Homepage Admin navigation icons: begin */"
+    end = "/* Homepage Admin navigation icons: end */"
+    needs_helper = any(
+        isinstance(cfg, dict)
+        and (cfg.get("useGroupColumns") is True or (cfg.get("tab") and str(cfg.get("tabIcon")) in NAVIGATION_ICONS))
+        for cfg in layout_mapping(data.get("layout")).values()
+    )
+    if not needs_helper:
+        if (
+            start in current_custom_js
+            and end in current_custom_js
+            and current_custom_js.count(start) == 1
+            and current_custom_js.count(end) == 1
+            and current_custom_js.index(start) < current_custom_js.index(end)
+        ):
+            cleaned = (
+                current_custom_js[: current_custom_js.index(start)].rstrip()
+                + "\n"
+                + current_custom_js[current_custom_js.index(end) + len(end) :].lstrip()
+            ).strip()
+            return (cleaned + "\n") if cleaned else ""
+        return None
+    helper_path = Path(__file__).resolve().parent.parent / "static" / "homepage-navigation.js"
+    helper = helper_path.read_text(encoding="utf-8").strip()
+    if helper in current_custom_js:
+        return None
+    if start in current_custom_js or end in current_custom_js:
+        if (
+            current_custom_js.count(start) != 1
+            or current_custom_js.count(end) != 1
+            or current_custom_js.index(start) >= current_custom_js.index(end)
+        ):
+            raise ConfigError("custom.js 中的导航图标标记不完整，请在配置文件编辑器中检查。")
+        return (
+            current_custom_js[: current_custom_js.index(start)]
+            + helper
+            + current_custom_js[current_custom_js.index(end) + len(end) :]
+        )
+    separator = "\n\n" if current_custom_js and not current_custom_js.endswith("\n") else ("\n" if current_custom_js else "")
+    return current_custom_js + separator + helper + "\n"
+
+
+def session_info(request: Request) -> dict[str, Any]:
+    from .. import __version__
+    from ..auth_store import auth_store
+    from ..security import _session_valid
+
+    configured = auth_store.is_configured()
+    authenticated = configured and _session_valid(request)
+    if not authenticated and request.session.get("authenticated"):
+        request.session.clear()
+    csrf = ensure_csrf(request)
+    return {
+        "configured": configured,
+        "authenticated": authenticated,
+        "username": str(request.session.get("username") or "") if authenticated else "",
+        "csrf": csrf,
+        "version": __version__,
+        "homepage_url": settings.homepage_url,
+        "legacy_env_auth": bool(auth_store.legacy_password or auth_store.legacy_password_hash),
+    }
+
+
+def raise_bad_request(message: str, status_code: int = 400) -> None:
+    raise HTTPException(status_code=status_code, detail=message)

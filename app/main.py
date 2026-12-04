@@ -23,6 +23,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
+from .api_v1 import api_v1_router
 from .composer import KINDS, STRUCTURE_FILES, edit_group, group_url, layout_mapping, set_layout, structure
 from .auth_store import AuthError, auth_store
 from .docker_client import (
@@ -124,6 +125,7 @@ app.add_middleware(
 if settings.allowed_hosts and settings.allowed_hosts != ("*",):
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.allowed_hosts))
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+app.include_router(api_v1_router)
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 docker_discovery = DockerDiscoveryClient(settings.docker_discovery_url)
 proxmox_discovery = ProxmoxDiscoveryClient()
