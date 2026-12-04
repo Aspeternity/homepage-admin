@@ -1,0 +1,91 @@
+{% extends 'base.html' %}
+{% from 'ui_icons.html' import icon %}
+{% set titles = {'services':'服务','bookmarks':'书签','layout':'布局'} %}
+{% macro token() %}<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ revision }}">{% endmacro %}
+{% macro group_fields(g=none) %}
+  <label>分组名称<input name="name" required value="{{ g.name if g else '' }}" placeholder="例如：影音服务"></label>
+  <label>所属标签<input name="tab" list="tab-names" value="{{ g.layout.tab if g else selected.layout.tab if selected else (tab or '') }}" placeholder="所有标签均显示"><small>选择已有标签，或输入新标签名称。</small></label>
+  <div class="property-pair">
+    <label>排列方式<select name="style">{% for val,label in [('','跟随首页'),('row','横排'),('column','纵排')] %}<option value="{{ val }}" {{ 'selected' if (g.layout.style if g else 'row') == val }}>{{ label }}</option>{% endfor %}</select></label>
+    <label>列数<input type="number" min="1" max="12" name="columns" value="{{ g.layout.columns if g else '' }}" placeholder="自动"></label>
+  </div>
+  {% for key,label,initial in [('header','显示分组标题',true),('useEqualHeights','等高卡片',true),('initiallyCollapsed','默认折叠',false)] %}
+    <label class="check-line"><input type="checkbox" name="{{ key }}" {{ 'checked' if (g.layout[key] if g else initial) }}>{{ label }}</label>
+  {% endfor %}
+{% endmacro %}
+{% block title %}{{ selected.name if selected else '首页编排' }} · Homepage Admin{% endblock %}
+{% block extra_head %}<script defer src="{{ url_for('static',path='composer.js') }}"></script>{% endblock %}
+{% block content %}
+<div class="studio" data-composer data-revision="{{ revision }}">
+<div class="crumb"><a href="/compose">{{ icon('layers',15) }} 首页编排</a>{% if selected or tab is not none %} {{ icon('right',12) }} {{ (selected.layout.tab if selected else tab) or '所有标签均显示' }}{% endif %}</div>
+<header class="studio-heading">
+  <div><h1>{{ selected.name if selected else (tab or '所有标签均显示') if tab is not none else '首页编排' }}</h1>
+    <p>{% if selected %}{{ titles[selected.kind] }}分组 · {{ selected['items']|length }} 个条目{% if selected.layout.columns %} · {{ selected.layout.columns }} 列{% endif %}
+    {% elif tab is not none %}此标签下共有 {{ visible|length }} 个分组{% else %}{{ tree|length }} 个分组 <span> / </span> {{ tree|map(attribute='items')|map('length')|sum }} 个条目 <span> / </span> {{ widgets|length }} 个顶部组件{% endif %}</p>
+  </div>
+  <div class="heading-actions">
+  {% if selected and selected.kind != 'layout' %}
+    {% if not selected.ambiguous %}<button class="button secondary" data-dialog-open="properties">{{ icon('sliders',16) }}分组布局</button>{% endif %}
+    <a class="button primary" href="/{{ selected.kind }}/item/new?group={{ selected.index }}" {% if selected.kind == 'bookmarks' %}data-bookmark-editor{% endif %}>{{ icon('plus',16) }}添加{{ titles[selected.kind] }}</a>
+  {% else %}<button class="button primary" data-dialog-open="create-group">{{ icon('plus',16) }}新建分组</button>{% endif %}
+  </div>
+</header>
+{% if not selected and tab is none %}
+<section class="widget-strip"><div class="strip-title"><span class="strip-glyph">{{ icon('panel',24) }}</span><h2>顶部组件</h2><a href="/widgets">管理组件 {{ icon('arrow',15) }}</a></div>
+  <div class="widget-sequence">{% for w in widgets %}<a href="/widgets/{{ w.index }}/edit">{{ icon({'search':'search','datetime':'clock','greeting':'sun'}.get(w.name,'panel'),16) }}{{ w.title }}</a>{% endfor %}<a class="widget-add" href="/widgets?catalog=1#info-widget-catalog" aria-label="添加顶部组件">{{ icon('plus',16) }}</a></div>
+</section>
+{% endif %}
+{% if selected %}
+  {% if selected.ambiguous %}<p class="alert warning">此布局名称被多个分组共用。可在高级编辑中检查来源并调整名称。</p>{% endif %}
+  {% if selected.kind == 'layout' %}<section class="studio-empty"><h2>仅布局分组</h2><p>此分组出现在 settings.yaml 中，尚无对应的服务或书签条目。</p><a class="button secondary" href="/compose/tabs">查看高级布局</a></section>
+  {% else %}
+  <section class="studio-section"><div class="section-bar"><h2>{{ titles[selected.kind] }}列表</h2>{% if selected.kind == 'services' %}<a href="/widget-center?group={{ selected.index }}">从组件模板创建 {{ icon('arrow',15) }}</a>{% endif %}</div>
+    <div class="studio-list" data-content-list data-kind="{{ selected.kind }}" data-index="{{ selected.index }}">
+    {% for item in selected['items'] %}
+    <article class="entry-row" data-entry="{{ item.index }}" draggable="true">
+      <span class="drag-grip" title="拖动排序">{{ icon('grip',15) }}</span><span class="entry-monogram {{ selected.kind }}">{{ item.meta.abbr|default('',true) or item.name[:1]|upper if item.meta is defined else '!' }}</span>
+      <div class="entry-copy">{% if item.nested or item.invalid %}<a href="/yaml/{{ selected.kind }}.yaml">{{ item.name }}</a><small>使用高级 YAML 编辑</small>{% else %}<a href="/{{ selected.kind }}/item/{{ selected.index }}/{{ item.index }}/edit" {% if selected.kind == 'bookmarks' %}data-bookmark-editor{% endif %}>{{ item.name }}</a><small>{{ item.meta.description or item.meta.href or '未填写说明' }}</small>{% endif %}</div>
+      {% if item.meta is defined %}
+      <div class="entry-flags">
+        {% if item.meta.widget or item.meta.widgets %}<span>服务组件</span>{% endif %}
+        {% if item.meta.server and item.meta.container %}<span>Docker</span>{% endif %}
+        {% if item.meta.proxmoxNode and item.meta.proxmoxVMID %}<span>Proxmox</span>{% endif %}
+        {% if item.meta.siteMonitor %}<span>状态监控</span>{% endif %}
+      </div>
+      {% if item.meta.href is string and item.meta.href.startswith(('http://','https://')) %}<a class="entry-link" href="{{ item.meta.href }}" target="_blank" rel="noopener" aria-label="打开 {{ item.name }}">{{ icon('external',16) }}</a>{% endif %}
+      {% endif %}
+      <button class="plain-icon" data-dialog-open="entry-{{ item.index }}" aria-label="{{ item.name }}的操作">{{ icon('dots') }}</button>
+      <dialog class="modal compact-dialog" id="entry-{{ item.index }}"><div class="dialog-body"><div class="section-bar"><h2>{{ item.name }}</h2><button class="plain-icon" data-dialog-close aria-label="关闭">{{ icon('close',16) }}</button></div>
+      <form data-move-entry data-source="{{ item.index }}"><label>移动到分组<select name="destination">{% for target in tree if target.kind == selected.kind %}<option value="{{ target.index }}" {{ 'selected' if selected.index == target.index }}>{{ target.name }}</option>{% endfor %}</select></label><label>位置<input type="number" min="1" name="position" placeholder="末尾"></label><button class="button secondary">移动条目</button></form>
+      <div class="dialog-tools">{% for action,label in [('duplicate','复制条目'),('delete','删除条目')] %}<form method="post" action="/{{ selected.kind }}/item/{{ selected.index }}/{{ item.index }}/{{ action }}" {% if action=='delete' %}data-confirm="确认删除此条目？"{% endif %}>{{ token() }}<button class="button {{ 'danger' if action=='delete' else 'secondary' }}">{{ label }}</button></form>{% endfor %}</div></div></dialog>
+    </article>{% else %}<p class="studio-empty">分组里还没有{{ titles[selected.kind] }}。点击「添加{{ titles[selected.kind] }}」创建第一项。</p>{% endfor %}
+    </div>
+  </section>
+  {% if not selected.ambiguous %}
+  <dialog class="modal inspector" id="properties"><form method="post" action="/compose/group" class="property-form">{{ token() }}<input type="hidden" name="action" value="update"><input type="hidden" name="kind" value="{{ selected.kind }}"><input type="hidden" name="index" value="{{ selected.index }}">
+    <div class="section-bar"><h2>分组布局</h2><button type="button" class="plain-icon" data-dialog-close aria-label="关闭">{{ icon('close') }}</button></div>
+    <div class="layout-preview" aria-label="排列示意">{% for _ in range(6) %}<i></i>{% endfor %}</div>
+    {{ group_fields(selected) }}<div class="property-actions"><button class="button secondary" type="button" data-dialog-close>取消</button><button class="button primary">保存分组</button></div>
+  </form><details class="remove-group"><summary>删除此分组</summary><form method="post" action="/compose/group" data-confirm="确认删除此分组？">{{ token() }}<input type="hidden" name="kind" value="{{ selected.kind }}"><input type="hidden" name="index" value="{{ selected.index }}"><input type="hidden" name="action" value="delete">{% if selected['items'] %}<label>输入分组名称确认<input name="confirm" required></label>{% endif %}<button class="button danger">确认删除分组</button></form></details></dialog>
+  {% endif %}
+  {% endif %}
+{% else %}
+<div class="section-bar section-intro"><h2>{{ '分组' if tab is not none else '首页结构' }}</h2><a href="/compose/tabs">{{ icon('sliders',15) }}标签设置</a></div>
+{% for label in tabs if tab is none or label == tab %}
+<section class="tab-section" data-tab="{{ label }}"><div class="tab-title">{{ icon('folder',17) }}<h3>{{ label or '所有标签均显示' }}</h3></div>
+<div class="group-tiles">
+{% for g in visible if g.layout.tab == label %}
+<article class="group-tile {{ g.kind }}" data-group-kind="{{ g.kind }}" data-group-index="{{ g.index }}" data-group-name="{{ g.name }}" draggable="{{ 'true' if g.kind!='layout' and not g.ambiguous else 'false' }}">
+  <div class="tile-top"><span class="type-glyph">{{ icon('service' if g.kind=='services' else 'bookmark' if g.kind=='bookmarks' else 'sliders',20) }}</span><span>{{ titles[g.kind] }}分组</span>{% if not g.ambiguous and g.kind!='layout' %}<button class="plain-icon" aria-label="移动 {{ g.name }}" data-move-group="{{ g.index }}" data-kind="{{ g.kind }}" data-name="{{ g.name }}" data-tab="{{ label }}">{{ icon('grip',16) }}</button>{% endif %}</div>
+  <a class="tile-name" href="{{ g.url }}">{{ g.name }} {{ icon('arrow',16) }}</a>
+  <div class="tile-meta">{{ g['items']|length }} 个条目 <span>·</span> {{ (g.layout.columns|string ~ ' 列') if g.layout.columns else '自动排列' }}{% if g.ambiguous %} · 重名{% endif %}</div>
+  {% if g['items'] %}<div class="tile-sample">{% for item in g['items'][:3] %}<span>{{ item.name }}</span>{% endfor %}{% if g['items']|length > 3 %}<span>…</span>{% endif %}</div>{% endif %}
+</article>{% endfor %}
+</div></section>{% else %}<section class="studio-empty"><h2>创建第一个分组</h2><p>选择服务或书签，并为它指定首页标签。</p><button class="button primary" data-dialog-open="create-group">新建分组</button></section>{% endfor %}
+{% endif %}
+<datalist id="tab-names">{% for label in tabs if label %}<option value="{{ label }}">{% endfor %}</datalist>
+<dialog class="modal inspector" id="create-group"><form method="post" action="/compose/group" class="property-form">{{ token() }}<input type="hidden" name="action" value="create"><div class="section-bar"><h2>新建分组</h2><button type="button" class="plain-icon" data-dialog-close aria-label="关闭">{{ icon('close') }}</button></div><label>分组类型<select name="kind"><option value="services">服务</option><option value="bookmarks" {{ 'selected' if default_kind=='bookmarks' }}>书签</option></select></label>{{ group_fields() }}<button class="button primary">创建分组</button></form></dialog>
+<dialog class="modal" id="move-group"><form method="post" action="/compose/group" class="property-form">{{ token() }}<input type="hidden" name="action" value="move"><input type="hidden" name="kind"><input type="hidden" name="index"><h2>移动分组</h2><label>目标标签<input name="tab" list="tab-names" placeholder="所有标签均显示"></label><label>排在此分组之前<select name="before"><option value="">末尾</option>{% for g in tree %}<option value="{{ g.name }}" data-tab="{{ g.layout.tab }}">{{ g.name }}</option>{% endfor %}</select></label><div class="property-actions"><button type="button" data-dialog-close class="button secondary">取消</button><button class="button primary">移动分组</button></div></form></dialog>
+<dialog class="modal inspector" id="bookmark-editor"><div class="section-bar"><h2>书签</h2><button class="plain-icon" data-dialog-close aria-label="关闭">{{ icon('close') }}</button></div><div data-bookmark-fields></div></dialog>
+</div>
+{% endblock %}

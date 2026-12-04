@@ -81,8 +81,18 @@
     $$('[data-theme-menu-toggle]').forEach((button) => button.setAttribute('aria-expanded', 'false'));
   });
 
-  $('[data-sidebar-toggle]')?.addEventListener('click', () => {
-    document.body.classList.toggle('sidebar-open');
+  const sidebarToggle = $('[data-sidebar-toggle]');
+  function toggleSidebar(open) {
+    document.body.classList.toggle('sidebar-open', open);
+    sidebarToggle?.setAttribute('aria-expanded', String(open));
+    if (!open) sidebarToggle?.focus();
+  }
+  sidebarToggle?.addEventListener('click', () => toggleSidebar(!document.body.classList.contains('sidebar-open')));
+  $('[data-sidebar-close]')?.addEventListener('click', () => toggleSidebar(false));
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !document.querySelector('dialog[open]') && document.body.classList.contains('sidebar-open')) {
+      toggleSidebar(false);
+    }
   });
 
   $$('[data-dialog-open]').forEach((button) => {
@@ -1283,6 +1293,9 @@
   }
 
   // v0.4.6 settings workspace.
+  if (location.pathname === '/settings' && location.hash === '#settings-layout') {
+    location.replace('/compose/tabs');
+  }
   const settingsEditor = document.querySelector('[data-settings-editor]');
   if (settingsEditor) {
     const provider = settingsEditor.querySelector('[data-quicklaunch-provider]');

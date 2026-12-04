@@ -1030,7 +1030,7 @@ def test_v032_bookmark_copy_is_general_and_back_to_top_is_global() -> None:
     login(client)
     page = client.get("/bookmarks")
     assert page.status_code == 200
-    assert "网站书签、快捷链接和分类" in page.text
+    assert "书签列表" in page.text
     assert "PT 站点" not in page.text
     form = client.get("/bookmarks/item/new?group=0")
     assert "常用网站、工具、文档和其他快捷入口" in form.text
@@ -3586,7 +3586,7 @@ def test_v053_unconfigured_instance_redirects_to_setup_and_creates_account(tmp_p
         follow_redirects=False,
     )
     assert created.status_code == 303
-    assert created.headers["location"].startswith("/services")
+    assert created.headers["location"].startswith("/compose")
     assert fresh.is_configured() is True
     assert client.get("/services").status_code == 200
 

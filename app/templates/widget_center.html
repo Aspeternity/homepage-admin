@@ -8,7 +8,7 @@
   </div>
   <div class="heading-actions">
     <a class="button secondary" href="/widget-schema">Schema 管理</a>
-    <a class="button primary" href="/services/item/new">空白新增服务</a>
+    <a class="button primary" href="/services/item/new?group={{ request.query_params.get('group', 0)|int }}">空白新增服务</a>
   </div>
 </section>
 
@@ -52,7 +52,7 @@
       {% if schema.alias_of %}<span>兼容别名 → {{ schema.alias_of }}</span>{% endif %}
     </div>
     {% if schema.notice %}<div class="widget-catalog-notice">{{ schema.notice }}</div>{% endif %}
-    <footer><a href="{{ schema.docs }}" target="_blank" rel="noopener">官方文档 ↗</a><a class="button primary small" href="/services/item/new?widget={{ type_id }}">使用此 Widget</a></footer>
+    <footer><a href="{{ schema.docs }}" target="_blank" rel="noopener">官方文档 ↗</a><a class="button primary small" href="/services/item/new?widget={{ type_id }}&amp;group={{ request.query_params.get('group', 0)|int }}">使用此 Widget</a></footer>
   </article>
 {% endfor %}
 </div>

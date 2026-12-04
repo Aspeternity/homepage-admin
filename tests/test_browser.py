@@ -73,7 +73,7 @@ def page(browser,browser_server):
     page.locator('input[name=username]').fill('browser-test')
     page.locator('input[name=password]').fill(password)
     page.locator('button[type=submit]').click()
-    page.wait_for_url('**/services')
+    page.wait_for_url('**/compose')
     yield page
     assert errors == []
     context.close()
@@ -123,6 +123,79 @@ def test_compatibility_tabs_forms_and_responsive_layout(page,browser_server):
         page.screenshot(path=str(Path(output)/'homepage-compatibility-light.png'),full_page=True,animations='disabled')
         page.evaluate("document.documentElement.dataset.theme='dark'")
         page.screenshot(path=str(Path(output)/'homepage-compatibility-dark.png'),full_page=True,animations='disabled')
+
+
+def test_compose_service_bookmark_and_layout(page, browser_server):
+    from ruamel.yaml import YAML
+
+    url, _, data = browser_server
+    config = data.parent / "config"
+    files = [config / name for name in ("settings.yaml", "services.yaml", "bookmarks.yaml")]
+    originals = {path: path.read_bytes() for path in files}
+    try:
+        page.get_by_role("button", name="新建分组", exact=True).first.click()
+        create = page.locator("#create-group")
+        create.get_by_label("分组名称").fill("影音")
+        create.locator('[name=tab]').fill("媒体")
+        create.get_by_role("button", name="创建分组").click()
+        page.get_by_role("link", name="添加服务", exact=True).click()
+        page.get_by_label("服务名称").fill("Jellyfin")
+        page.get_by_role("button", name="保存服务").click()
+        page.locator("[data-diff-output]").get_by_text("Jellyfin", exact=False).wait_for()
+        page.locator("[data-diff-confirm]").click()
+        page.locator(".entry-copy").get_by_text("Jellyfin").wait_for()
+        page.get_by_role("button", name="分组布局", exact=True).click()
+        props = page.locator("#properties")
+        props.get_by_label("列数").fill("3")
+        props.get_by_role("button", name="保存分组").click()
+        page.get_by_role("button", name="添加分组", exact=True).click()
+        create.get_by_label("分组类型").select_option("bookmarks")
+        create.get_by_label("分组名称").fill("影音资料")
+        assert create.locator('[name=tab]').input_value() == "媒体"
+        create.get_by_role("button", name="创建分组").click()
+        page.get_by_role("link", name="添加书签", exact=True).click()
+        drawer = page.locator("#bookmark-editor")
+        drawer.get_by_label("名称", exact=True).fill("项目文档")
+        drawer.get_by_label("访问地址").fill("https://example.org/docs")
+        drawer.get_by_role("button", name="保存书签").click()
+        page.locator(".entry-copy").get_by_text("项目文档").wait_for()
+        page.goto(url + "/compose")
+        page.get_by_role("button", name="移动 影音资料").click()
+        move = page.locator("#move-group")
+        move.get_by_label("排在此分组之前").select_option("影音")
+        move.get_by_role("button", name="移动分组").click()
+        yaml = YAML(typ="safe")
+        layout = yaml.load(files[0].read_text(encoding="utf-8"))["layout"]
+        assert list(layout).index("影音资料") < list(layout).index("影音")
+        assert layout["影音"]["columns"] == 3
+        assert layout["影音资料"]["tab"] == layout["影音"]["tab"] == "媒体"
+        assert yaml.load(files[1].read_text(encoding="utf-8"))[-1]["影音"][0].get("Jellyfin") is not None
+        assert yaml.load(files[2].read_text(encoding="utf-8"))[-1]["影音资料"][0]["项目文档"][0]["href"] == "https://example.org/docs"
+        page.goto(url + "/compose")
+        page.reload()
+        output = os.getenv("HOMEPAGE_COMPOSER_SCREENSHOTS")
+        for width in (1440, 390, 320):
+            page.set_viewport_size({"width": width, "height": 900})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert page.get_by_role("button", name="新建分组", exact=True).first.bounding_box()["height"] < 50
+            if output and width != 320:
+                Path(output).mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(Path(output) / f"composer-{width}.png"))
+        page.set_viewport_size({"width": 1440, "height": 900})
+        page.locator("[data-theme-menu-toggle]").click()
+        page.locator('[data-theme-choice="dark"]').click()
+        assert page.locator("html").get_attribute("data-theme") == "dark"
+        if output:
+            page.screenshot(path=str(Path(output) / "composer-dark.png"))
+        page.set_viewport_size({"width": 320, "height": 900})
+        page.locator("[data-sidebar-toggle]").click()
+        page.locator(".structure-tree").get_by_role("link", name="顶部组件").click()
+        page.get_by_role("heading", name="顶部组件", exact=True).wait_for()
+        page.get_by_role("link", name="添加组件", exact=False).first.click()
+        assert page.locator("#info-widget-catalog").get_attribute("open") is not None
+    finally:
+        for path, original in originals.items():
+            path.write_bytes(original)
 
 
 def test_widget_mode_switching_preserves_entered_secret(page,browser_server):

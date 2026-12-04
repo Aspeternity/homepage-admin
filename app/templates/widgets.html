@@ -1,28 +1,9 @@
 {% extends "base.html" %}
 {% block title %}顶部组件 · Homepage Admin{% endblock %}
 {% block content %}
-<section class="page-heading">
-  <div>
-    <h1>顶部组件</h1>
-    <p>可视化管理 <code>widgets.yaml</code> 中的 Homepage Information Widgets；保留拖动排序与高级 YAML 兼容。</p>
-  </div>
-  <div class="page-heading-actions">
-    <a class="button secondary" href="https://gethomepage.dev/configs/info-widgets/" target="_blank" rel="noopener">官方文档 ↗</a>
-    <a class="button primary" href="/widgets/new">新增组件</a>
-  </div>
-</section>
-
-<section class="info-widget-overview">
-  <div><strong>{{ rows|length }}</strong><span>当前组件</span></div>
-  <div><strong>{{ catalog|length }}</strong><span>官方类型</span></div>
-  <div><strong>{{ catalog|selectattr('count','gt',0)|list|length }}</strong><span>已使用类型</span></div>
-  <p>顺序与 <code>widgets.yaml</code> 一致。天气、搜索和日期时间组件由 Homepage 自身靠右对齐，因此视觉位置可能与 YAML 顺序略有差异。</p>
-</section>
-
+<div class="crumb"><a href="/compose">首页编排</a> › 顶部组件</div>
+<header class="studio-heading"><div><h1>顶部组件</h1><p>已启用 {{ rows|length }} 个组件，拖动手柄可调整顺序。</p></div><a class="button primary" href="/widgets?catalog=1#info-widget-catalog">＋ 添加组件</a></header>
 <section class="section-block">
-  <div class="section-heading">
-    <div><h2>当前配置</h2><p class="section-help">拖动组件调整顺序；编辑器会针对官方 Info Widget 提供专属表单。</p></div>
-  </div>
   <div class="info-widget-list">
   {% for row in rows %}
     <article class="info-widget-row" data-widget-row data-widget-index="{{ row.index }}">
@@ -53,7 +34,7 @@
   </div>
 </section>
 
-<section class="section-block" id="info-widget-catalog">
+<details class="section-block widget-library" id="info-widget-catalog" {% if request.query_params.get("catalog") %}open{% endif %}><summary>组件目录 · {{ catalog|length }} 种类型</summary>
   <div class="section-heading">
     <div><h2>官方 Information Widgets</h2><p class="section-help">当前 Homepage 官方文档列出的 Info Widgets，可直接进入专属可视化表单。</p></div>
   </div>
@@ -93,5 +74,5 @@
     {% endfor %}
   </div>
   <div class="empty-state compact-empty" data-info-widget-empty hidden><h3>没有符合当前筛选条件的组件</h3></div>
-</section>
+</details>
 {% endblock %}

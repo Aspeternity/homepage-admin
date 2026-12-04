@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="dark" data-theme-mode="dark">
+<html lang="zh-CN" data-theme="light" data-theme-mode="system">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,7 +7,7 @@
   <script>
     (() => {
       try {
-        const saved = localStorage.getItem('homepage-admin-theme') || 'dark';
+        const saved = localStorage.getItem('homepage-admin-theme') || 'system';
         const mode = ['light', 'dark', 'system'].includes(saved) ? saved : 'dark';
         const resolved = mode === 'system'
           ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
@@ -20,27 +20,17 @@
   <title>{% block title %}Homepage Admin{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}">
   <script defer src="{{ url_for('static', path='app.js') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', path='studio.css') }}">
   {% block extra_head %}{% endblock %}
 </head>
 <body data-csrf="{{ csrf }}">
   <div class="app-shell">
-    <aside class="sidebar">
-      <a class="brand" href="/services">
-        <span class="brand-mark">H</span>
-        <span><strong>Homepage Admin</strong><small>可视化配置中心</small></span>
+    <aside class="sidebar" id="main-sidebar">
+      <a class="brand" href="/compose">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span><strong>Homepage Admin</strong><small>首页配置工作台</small></span>
       </a>
-      <nav class="nav-list">
-        <a class="nav-item {% if active == 'services' %}active{% endif %}" href="/services"><span>▦</span>服务管理</a>
-        <a class="nav-item {% if active == 'bookmarks' %}active{% endif %}" href="/bookmarks"><span>⌘</span>书签管理</a>
-        <a class="nav-item {% if active == 'settings' %}active{% endif %}" href="/settings"><span>⚙</span>页面设置</a>
-        <a class="nav-item {% if active == 'widgets' %}active{% endif %}" href="/widgets"><span>◫</span>顶部组件</a>
-        <a class="nav-item {% if active == 'widget-center' %}active{% endif %}" href="/widget-center"><span>◇</span>Widget 中心</a>
-        <a class="nav-item {% if active == 'compatibility' %}active{% endif %}" href="/homepage-compatibility"><span>◎</span>Homepage 兼容性</a>
-        <a class="nav-item {% if active == 'docker' %}active{% endif %}" href="/docker"><span>⬡</span>Docker 发现</a>
-        <a class="nav-item {% if active == 'proxmox' %}active{% endif %}" href="/proxmox"><span>▱</span>Proxmox 发现</a>
-        <a class="nav-item {% if active == 'yaml' %}active{% endif %}" href="/yaml/services.yaml"><span>⌁</span>高级编辑</a>
-        <a class="nav-item {% if active == 'backups' %}active{% endif %}" href="/backups"><span>↶</span>备份中心</a>
-      </nav>
+      <nav class="nav-list" aria-label="主导航">{% include "structure_nav.html" %}</nav>
       <div class="sidebar-footer">
         {% if homepage_url %}<a class="button secondary full" href="{{ homepage_url }}" target="_blank" rel="noopener">打开 Homepage ↗</a>{% endif %}
         <div class="user-row">
@@ -54,10 +44,11 @@
         <small class="muted">v{{ version }}</small>
       </div>
     </aside>
+    <button class="nav-scrim" aria-label="关闭导航" type="button" data-sidebar-close></button>
 
     <main class="main-content">
       <header class="mobile-header">
-        <button class="icon-button" type="button" data-sidebar-toggle>☰</button>
+        <button class="icon-button" type="button" aria-label="打开导航" aria-controls="main-sidebar" aria-expanded="false" data-sidebar-toggle>☰</button>
         <strong>Homepage Admin</strong>
         <button class="icon-button mobile-theme-toggle" type="button" data-theme-cycle aria-label="切换主题"><span data-theme-icon>☀</span></button>
       </header>

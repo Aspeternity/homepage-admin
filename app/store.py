@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import re
 import shutil
@@ -239,6 +240,39 @@ class HomepageStore:
     def write_data(self, filename: str, data: Any, actor: str, action: str) -> str | None:
         text = data if filename.endswith((".css", ".js")) else self.dump(data)
         return self.write_text(filename, text, actor=actor, action=action)
+
+    def revision(self, filenames: tuple[str, ...]) -> str:
+        digest = hashlib.sha256()
+        for filename in filenames:
+            digest.update(hashlib.sha256(self.read_text(filename).encode()).digest())
+        return digest.hexdigest()
+
+    def commit_edit(self, changes: dict[str, str], filenames: tuple[str, ...],
+                    revision: str, actor: str, action: str) -> None:
+        """Check the editor's snapshot and restore prior files if a later write fails."""
+        for filename, content in changes.items():
+            self.validate_text(filename, content)
+        with self.locked():
+            if revision != self.revision(filenames):
+                raise ConfigError("配置已被其他操作更新，请刷新后重新编辑。")
+            originals = {name: self.read_text(name) if self.path(name).exists() else None for name in changes}
+            written = []
+            try:
+                for name, content in changes.items():
+                    if originals[name] == content:
+                        continue
+                    backup_id = self._create_backup(name, actor=actor, action=action)
+                    self._atomic_write(self.path(name), content)
+                    written.append(name)
+                    self._audit(actor, action, name, backup_id)
+            except Exception:
+                for name in reversed(written):
+                    if originals[name] is None:
+                        self.path(name).unlink(missing_ok=True)
+                    else:
+                        self._atomic_write(self.path(name), originals[name])
+                raise
+            self._prune_backups()
 
     def write_text(self, filename: str, text: str, actor: str, action: str) -> str | None:
         self.validate_text(filename, text)

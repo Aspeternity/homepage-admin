@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}页面设置 · Homepage Admin{% endblock %}
+{% block title %}{{ "标签设置" if tabs_only else "站点设置" }} · Homepage Admin{% endblock %}
 {% block content %}
 <section class="page-heading settings-heading">
   <div>
-    <h1>页面设置</h1>
-    <p>可视化管理 Homepage 的 <code>settings.yaml</code>。常用选项使用表单，未覆盖的高级字段仍可通过 YAML 保留。</p>
+    <h1>{{ "标签设置" if tabs_only else "站点设置" }}</h1>
+    <p>{{ "调整首页标签的顺序、图标与分组归属。" if tabs_only else "配置首页外观、搜索和全局行为。" }}</p>
   </div>
   <div class="page-heading-actions">
     <a class="button secondary" href="https://gethomepage.dev/configs/settings/" target="_blank" rel="noopener">官方文档 ↗</a>
@@ -12,20 +12,22 @@
   </div>
 </section>
 
-<nav class="settings-section-nav" aria-label="页面设置分区">
+{% if not tabs_only %}<nav class="settings-section-nav" aria-label="页面设置分区">
   <a href="#settings-basic">基础</a>
   <a href="#settings-appearance">外观</a>
   <a href="#settings-behavior">行为</a>
   <a href="#settings-quicklaunch">快速启动</a>
-  <a href="#settings-layout">分组布局</a>
+  <a href="/compose/tabs">分组布局</a>
   <a href="#settings-advanced">高级</a>
-</nav>
+</nav>{% endif %}
 
 <form class="editor-form" method="post" action="/settings" data-settings-editor>
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="settings_form_version" value="3">
 
-  <section class="form-card settings-card" id="settings-basic">
+  <input type="hidden" name="revision" value="{{ revision }}">
+  {% if tabs_only %}<input type="hidden" name="scope" value="tabs">{% endif %}
+  {% if not tabs_only %}<section class="form-card settings-card" id="settings-basic">
     <div class="section-heading">
       <div><h2>基础信息</h2><p class="section-help">标题、语言、PWA 起始地址和反向代理 Base URL。</p></div>
       <span class="role-pill">settings.yaml</span>
@@ -261,7 +263,7 @@
     </div>
   </section>
 
-  <section class="form-card settings-card" id="settings-layout">
+  {% else %}<section class="form-card settings-card" id="settings-layout">
     <div class="section-heading">
       <div><h2>分组布局</h2><p class="section-help">在导航标签下管理服务分组和书签分组。</p></div>
       <span class="role-pill">{{ values.layout|length }} 个分组</span>
@@ -323,7 +325,7 @@
     <p class="form-help">未出现在 <code>layout:</code> 中的已发现分组会显示为“尚未写入 layout”；如果保持默认并直接保存，不会自动制造新的空布局配置。</p>
   </section>
 
-  <section class="form-card settings-card" id="settings-advanced">
+  {% endif %}{% if not tabs_only %}<section class="form-card settings-card" id="settings-advanced">
     <details class="settings-advanced-details">
       <summary><div><strong>其他 settings.yaml 字段</strong><small>Providers、PWA、blockHighlights、instanceName、logpath 以及未来 Homepage 新字段可继续在这里管理。</small></div><span>高级 YAML</span></summary>
       <label>YAML 映射<textarea name="extra" rows="14" spellcheck="false">{{ values.extra }}</textarea></label>
@@ -331,8 +333,8 @@
     </details>
   </section>
 
-  <div class="sticky-actions">
-    <a class="button secondary" href="/settings">放弃修改</a>
+  {% endif %}<div class="sticky-actions">
+    <a class="button secondary" href="{{ "/compose" if tabs_only else "/settings" }}">放弃修改</a>
     <button class="button secondary" type="button" data-settings-preview>预览变更</button>
     <button class="button primary" type="submit">保存设置</button>
   </div>

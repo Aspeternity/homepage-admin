@@ -3,11 +3,11 @@
 {% block content %}
 <section class="page-heading">
   <div>
-    <a class="back-link" href="/services">← 返回服务管理</a>
+    <a class="back-link" href="/compose?kind=services&amp;group={{ group_index }}">← 返回分组</a>
     <h1>{{ '新增服务' if mode == 'new' else '编辑服务' }}</h1>
     <p>支持官方 Schema 自动表单、多 Widget、字段选择、连接测试和保存前 Diff。</p>
   </div>
-  <div class="heading-actions"><a class="button secondary" href="/widget-center">浏览 Widget 中心</a></div>
+  <div class="heading-actions"><a class="button secondary" href="/widget-center?group={{ group_index }}">浏览 Widget 中心</a></div>
 </section>
 {% if docker_source %}
 <div class="wizard-steps compact" aria-label="Docker 导入步骤">
@@ -18,6 +18,7 @@
 {% if docker_source %}<div class="alert info">已从 Docker 容器 <strong>{{ docker_source }}</strong> 带入向导结果。建议先测试 Widget，再预览变更后保存。</div>{% endif %}
 
 <form class="editor-form" method="post" action="{% if mode == 'new' %}/services/item/create{% else %}/services/item/{{ group_index }}/{{ item_index }}/update{% endif %}" data-service-editor>
+  <input type="hidden" name="revision" value="{{ revision }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="source_group_index" value="{{ group_index }}">
   <input type="hidden" name="source_item_index" value="{% if item_index is not none %}{{ item_index }}{% endif %}">
@@ -107,7 +108,7 @@
   <section class="form-card">
     <div class="section-title-row">
       <div><h2>服务 Widgets</h2><p class="section-help">一个服务可添加多个 Widget。拖动/按钮调整顺序；每个 Widget 都可以独立测试连接与选择显示字段。</p></div>
-      <div class="inline-actions"><a class="button secondary small" href="/widget-center">Widget 中心</a><button class="button primary small" type="button" data-widget-add>+ 添加 Widget</button></div>
+      <div class="inline-actions"><a class="button secondary small" href="/widget-center?group={{ group_index }}">Widget 中心</a><button class="button primary small" type="button" data-widget-add>+ 添加 Widget</button></div>
     </div>
     <div class="service-widget-list" data-service-widgets>
       {% for widget in values.widgets %}
@@ -156,7 +157,7 @@
     <label>YAML 映射<textarea name="extra" rows="10" spellcheck="false">{{ values.extra }}</textarea></label>
   </section>
 
-  <div class="sticky-actions"><a class="button secondary" href="/services">取消</a><button class="button secondary" type="button" data-service-preview>预览变更</button><button class="button primary" type="submit" data-service-save>保存服务</button></div>
+  <div class="sticky-actions"><a class="button secondary" href="/compose?kind=services&amp;group={{ group_index }}">取消</a><button class="button secondary" type="button" data-service-preview>预览变更</button><button class="button primary" type="submit" data-service-save>保存服务</button></div>
 </form>
 
 <dialog class="modal diff-modal" data-diff-dialog>

@@ -23,6 +23,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
+from .composer import KINDS, STRUCTURE_FILES, edit_group, group_url, layout_mapping, set_layout, structure
 from .auth_store import AuthError, auth_store
 from .docker_client import (
     DockerDiscoveryClient,
@@ -233,21 +234,6 @@ def assert_unique_group(name: str, current: str | None = None) -> None:
             continue
         if existing.casefold() == name.casefold():
             raise ConfigError("服务分组和书签分组不能使用相同名称，Homepage 可能隐藏其中一个分组。")
-
-
-def layout_mapping(value: Any) -> dict:
-    if isinstance(value, dict):
-        return value
-    if isinstance(value, list):
-        return CommentedMap(pair for entry in value if isinstance(entry, dict) for pair in list(entry.items())[:1])
-    return CommentedMap()
-
-
-def set_layout(data: dict, layout: dict) -> None:
-    if isinstance(data.get("layout"), list):
-        data["layout"] = [CommentedMap([(name, config)]) for name, config in layout.items()]
-    else:
-        data["layout"] = layout
 
 
 def settings_changed(old: dict, new: dict) -> bool:
@@ -807,7 +793,7 @@ def healthz() -> dict[str, str]:
 @app.get("/setup", response_class=HTMLResponse)
 def setup_page(request: Request) -> HTMLResponse:
     if auth_store.is_configured():
-        return RedirectResponse("/services" if request.session.get("authenticated") else "/login", status_code=303)
+        return RedirectResponse("/compose" if request.session.get("authenticated") else "/login", status_code=303)
     return templates.TemplateResponse(
         request,
         "setup.html",
@@ -850,7 +836,7 @@ async def setup_account(request: Request) -> HTMLResponse:
     request.session["authenticated"] = True
     request.session["username"] = username
     ensure_csrf(request)
-    return RedirectResponse("/services?ok=" + quote("管理员账号创建成功。"), status_code=303)
+    return RedirectResponse("/compose?ok=" + quote("管理员账号创建成功。"), status_code=303)
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -858,7 +844,7 @@ def login_page(request: Request) -> HTMLResponse:
     if not auth_store.is_configured():
         return RedirectResponse("/setup", status_code=303)
     if request.session.get("authenticated"):
-        return RedirectResponse("/services", status_code=303)
+        return RedirectResponse("/compose", status_code=303)
     return templates.TemplateResponse(
         request,
         "login.html",
@@ -894,7 +880,7 @@ async def login(request: Request) -> HTMLResponse:
     request.session["authenticated"] = True
     request.session["username"] = username
     ensure_csrf(request)
-    return RedirectResponse("/services", status_code=303)
+    return RedirectResponse("/compose", status_code=303)
 
 
 @app.post("/logout")
@@ -907,57 +893,50 @@ async def logout(request: Request) -> RedirectResponse:
 
 @app.get("/")
 def index(_: None = Depends(auth_guard)) -> RedirectResponse:
-    return RedirectResponse("/services", status_code=303)
+    return RedirectResponse("/compose", status_code=303)
 
 
+def composer_groups():
+    return structure(_settings_layout_rows(store.load("settings.yaml")),
+                     {kind: groups_view(f"{kind}.yaml") for kind in KINDS})
+
+
+@app.get("/compose", response_class=HTMLResponse)
 @app.get("/services", response_class=HTMLResponse)
-def services_page(request: Request, _: None = Depends(auth_guard)) -> HTMLResponse:
-    try:
-        groups = groups_view("services.yaml")
-    except ConfigError as exc:
-        groups = []
-        error = str(exc)
-    else:
-        error = request.query_params.get("error")
-    return templates.TemplateResponse(
-        request,
-        "items.html",
-        context(
-            request,
-            "services",
-            kind="services",
-            title="服务管理",
-            subtitle="管理 services.yaml 中的服务、分组、状态监控和 Widget。",
-            groups=groups,
-            ok=request.query_params.get("ok"),
-            error=error,
-        ),
-    )
-
-
 @app.get("/bookmarks", response_class=HTMLResponse)
-def bookmarks_page(request: Request, _: None = Depends(auth_guard)) -> HTMLResponse:
+def composer_page(request: Request, _: None = Depends(auth_guard)) -> HTMLResponse:
+    query = request.query_params
+    kind = query.get("kind", request.url.path.strip("/"))
+    tab = query.get("tab")
+    error = query.get("error")
+    groups, widgets, selected = [], [], None
+    revision = store.revision(STRUCTURE_FILES)
     try:
-        groups = groups_view("bookmarks.yaml")
+        groups = composer_groups()
+        if query.get("layout") is not None:
+            selected = next((g for g in groups if g["kind"] == "layout" and g["name"] == query["layout"]), None)
+        elif kind in KINDS:
+            selected = next((g for g in groups if g["kind"] == kind and
+                             ("group" not in query or str(g["index"]) == query["group"])), None)
+        widgets = widgets_view()
     except ConfigError as exc:
-        groups = []
         error = str(exc)
-    else:
-        error = request.query_params.get("error")
-    return templates.TemplateResponse(
-        request,
-        "items.html",
-        context(
-            request,
-            "bookmarks",
-            kind="bookmarks",
-            title="书签管理",
-            subtitle="管理 bookmarks.yaml 中的网站书签、快捷链接和分类。",
-            groups=groups,
-            ok=request.query_params.get("ok"),
-            error=error,
-        ),
-    )
+    visible = [g for g in groups if tab is None or g["layout"]["tab"] == tab]
+    return templates.TemplateResponse(request, "composer.html", context(
+        request, "compose", tree=groups, tabs=list(dict.fromkeys(g["layout"]["tab"] for g in groups)),
+        selected=selected, tab=tab, visible=visible, widgets=widgets, revision=revision,
+        default_kind=kind if kind in KINDS else "services", ok=query.get("ok"), error=error))
+
+
+@app.post("/compose/group")
+async def change_composer_group(request: Request, _: None = Depends(auth_guard)):
+    form = await request.form()
+    verify_csrf(request, str(form.get("csrf", "")))
+    try:
+        target = edit_group(form, actor(request), navigation_icon_script)
+        return redirect(target, ok="分组变更已保存。")
+    except (ConfigError, ValueError, KeyError, OSError) as exc:
+        return redirect("/compose", error=str(exc))
 
 
 @app.post("/{kind}/group/create")
@@ -1209,6 +1188,7 @@ def render_service_form(
             request,
             "services",
             mode=mode,
+            revision=store.revision(STRUCTURE_FILES),
             group_index=group_index,
             item_index=item_index,
             groups=groups,
@@ -1527,14 +1507,15 @@ def _build_service_change(form: Any, group_index: int, item_index: int | None) -
 async def save_service(request: Request, group_index: int, item_index: int | None) -> RedirectResponse:
     form = await request.form()
     verify_csrf(request, str(form.get("csrf", "")))
+    revision = str(form.get("revision") or store.revision(STRUCTURE_FILES))
     try:
         before = deep_plain(store.load("services.yaml"))
         data, name = _build_service_change(form, group_index, item_index)
         if deep_plain(data) == before:
-            return redirect("/services", ok=f"服务“{name}”没有实际变化，未写入配置，也没有生成备份。")
+            return redirect(group_url("services", int(form.get("group_index", group_index))), ok=f"服务“{name}”没有实际变化，未写入配置，也没有生成备份。")
         action = f"create service {name}" if item_index is None else f"update service {name}"
-        store.write_data("services.yaml", data, actor(request), action)
-        return redirect("/services", ok=f"服务“{name}”已保存。")
+        store.commit_edit({"services.yaml": store.dump(data)}, STRUCTURE_FILES, revision, actor(request), action)
+        return redirect(group_url("services", int(form.get("group_index", group_index))), ok=f"服务“{name}”已保存。")
     except (ConfigError, IndexError, ValueError) as exc:
         return redirect("/services", error=str(exc))
 
@@ -1653,7 +1634,7 @@ def new_bookmark(request: Request, group: int = 0, _: None = Depends(auth_guard)
     return templates.TemplateResponse(
         request,
         "bookmark_form.html",
-        context(request, "bookmarks", mode="new", group_index=group, item_index=None, groups=names, values=values),
+        context(request, "bookmarks", mode="new", revision=store.revision(STRUCTURE_FILES), group_index=group, item_index=None, groups=names, values=values),
     )
 
 
@@ -1674,6 +1655,7 @@ def edit_bookmark(
             request,
             "bookmarks",
             mode="edit",
+            revision=store.revision(STRUCTURE_FILES),
             group_index=group_index,
             item_index=item_index,
             groups=names,
@@ -1685,6 +1667,7 @@ def edit_bookmark(
 async def save_bookmark(request: Request, group_index: int, item_index: int | None) -> RedirectResponse:
     form = await request.form()
     verify_csrf(request, str(form.get("csrf", "")))
+    revision = str(form.get("revision") or store.revision(STRUCTURE_FILES))
     try:
         data = store.load("bookmarks.yaml")
         target_group = int(str(form.get("group_index", group_index)))
@@ -1733,8 +1716,8 @@ async def save_bookmark(request: Request, group_index: int, item_index: int | No
                 _, target_items = first_pair(data[target_group])
                 target_items.append(entry)
             action = f"update bookmark {name}"
-        store.write_data("bookmarks.yaml", data, actor(request), action)
-        return redirect("/bookmarks", ok=f"书签“{name}”已保存。")
+        store.commit_edit({"bookmarks.yaml": store.dump(data)}, STRUCTURE_FILES, revision, actor(request), action)
+        return redirect(group_url("bookmarks", target_group), ok=f"书签“{name}”已保存。")
     except (ConfigError, IndexError, ValueError) as exc:
         return redirect("/bookmarks", error=str(exc))
 
@@ -1759,14 +1742,15 @@ async def delete_item(
         raise HTTPException(404)
     form = await request.form()
     verify_csrf(request, str(form.get("csrf", "")))
-    target = f"/{kind}"
+    target = group_url(kind, group_index)
+    revision = str(form.get("revision") or store.revision(STRUCTURE_FILES))
     try:
         filename = f"{kind}.yaml"
         data = store.load(filename)
         _, items = first_pair(data[group_index])
         name, _ = first_pair(items[item_index])
         del items[item_index]
-        store.write_data(filename, data, actor(request), f"delete item {name}")
+        store.commit_edit({filename: store.dump(data)}, STRUCTURE_FILES, revision, actor(request), f"delete item {name}")
         return redirect(target, ok=f"已删除“{name}”。")
     except (ConfigError, IndexError) as exc:
         return redirect(target, error=str(exc))
@@ -1780,14 +1764,15 @@ async def duplicate_item(
         raise HTTPException(404)
     form = await request.form()
     verify_csrf(request, str(form.get("csrf", "")))
-    target = f"/{kind}"
+    target = group_url(kind, group_index)
+    revision = str(form.get("revision") or store.revision(STRUCTURE_FILES))
     try:
         filename = f"{kind}.yaml"
         data = store.load(filename)
         _, items = first_pair(data[group_index])
         name, value = first_pair(items[item_index])
         items.insert(item_index + 1, CommentedMap({f"{name} - 副本": copy.deepcopy(value)}))
-        store.write_data(filename, data, actor(request), f"duplicate item {name}")
+        store.commit_edit({filename: store.dump(data)}, STRUCTURE_FILES, revision, actor(request), f"duplicate item {name}")
         return redirect(target, ok=f"已复制“{name}”。")
     except (ConfigError, IndexError) as exc:
         return redirect(target, error=str(exc))
@@ -1805,6 +1790,9 @@ async def move_item(kind: str, request: Request, _: None = Depends(auth_guard)) 
         target_group = int(payload["target_group"])
         target_index = int(payload["target_index"])
         filename = f"{kind}.yaml"
+        revision = str(payload.get("revision") or store.revision(STRUCTURE_FILES))
+        if min(source_group, source_index, target_group) < 0:
+            raise ConfigError("无效的条目位置。")
         data = store.load(filename)
         _, source_items = first_pair(data[source_group])
         item = source_items.pop(source_index)
@@ -1813,7 +1801,7 @@ async def move_item(kind: str, request: Request, _: None = Depends(auth_guard)) 
         # item already excluded, so it already matches the post-pop list.
         target_index = max(0, min(target_index, len(target_items)))
         target_items.insert(target_index, item)
-        store.write_data(filename, data, actor(request), "drag item")
+        store.commit_edit({filename: store.dump(data)}, STRUCTURE_FILES, revision, actor(request), "drag item")
         return JSONResponse({"ok": True})
     except (KeyError, ValueError, IndexError, ConfigError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
@@ -1970,7 +1958,7 @@ def widget_schema_page(request: Request, _: None = Depends(auth_guard)) -> HTMLR
         "widget_schema.html",
         context(
             request,
-            "widget-center",
+            "widget-schema",
             schema_status=widget_schema_status(),
             ok=request.query_params.get("ok"),
             error=request.query_params.get("error"),
@@ -3529,8 +3517,81 @@ def _set_optional_bool(data: CommentedMap, old: dict[str, Any], form: Any, key: 
         data[key] = False
 
 
+def _apply_layout_fields(form: Any, old: dict, data: dict) -> None:
+    layout_names = form.getlist("layout_name")
+    raw_layout = old.get("layout")
+    old_layout = layout_mapping(raw_layout)
+    layout = CommentedMap()
+    for idx, name_value in enumerate(layout_names):
+        name = str(name_value).strip()
+        if not name:
+            continue
+        cfg = CommentedMap()
+        prefix = f"layout_{idx}_"
+        style = str(form.get(prefix + "style", "")).strip()
+        columns = str(form.get(prefix + "columns", "")).strip()
+        tab = str(form.get(prefix + "tab", "")).strip()
+        icon = str(form.get(prefix + "icon", "")).strip()
+        if style:
+            cfg["style"] = style
+        if columns:
+            try:
+                column_value = int(columns)
+            except ValueError as exc:
+                raise ConfigError(f"分组“{name}”的列数必须是整数。") from exc
+            if not 1 <= column_value <= 12:
+                raise ConfigError(f"分组“{name}”的列数必须在 1–12 之间。")
+            cfg["columns"] = column_value
+        if tab:
+            cfg["tab"] = tab
+        if icon:
+            cfg["icon"] = icon
+        extra_cfg = store.parse_fragment(str(form.get(prefix + "extra", "")), dict)
+        old_cfg = old_layout.get(name, {})
+        existing_options = old_cfg if isinstance(old_cfg, dict) else {}
+        if prefix + "tabIcon" in form:
+            tab_icon = str(form.get(prefix + "tabIcon", "")).strip()
+            if tab_icon and tab_icon not in NAVIGATION_ICONS and tab_icon != existing_options.get("tabIcon"):
+                raise ConfigError(f"分组“{name}”的导航图标无效。")
+            if tab and tab_icon:
+                cfg["tabIcon"] = tab_icon
+        elif "tabIcon" in existing_options:
+            cfg["tabIcon"] = copy.deepcopy(existing_options["tabIcon"])
+        if prefix + "useGroupColumns" in form:
+            if str(form[prefix + "useGroupColumns"]) == "1":
+                cfg["useGroupColumns"] = True
+        elif "useGroupColumns" in existing_options:
+            cfg["useGroupColumns"] = copy.deepcopy(existing_options["useGroupColumns"])
+        for key, default in (("iconsOnly", False), ("header", True), ("useEqualHeights", False), ("initiallyCollapsed", False)):
+            enabled = bool(form.get(prefix + key))
+            if enabled != default or key in existing_options and existing_options[key] is enabled:
+                cfg[key] = enabled
+        if isinstance(old_cfg, dict):
+            try:
+                extra_cfg = restore_masked_secrets(extra_cfg, old_cfg)
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from exc
+        for key, value in extra_cfg.items():
+            if key not in cfg:
+                cfg[key] = value
+
+        was_configured = str(form.get(prefix + "configured", "0")) == "1"
+        if cfg or was_configured:
+            layout[name] = None if not cfg and old_cfg is None else cfg
+    if layout:
+        if isinstance(raw_layout, list):
+            data["layout"] = raw_layout
+        set_layout(data, layout)
+    elif raw_layout is not None and not old_layout:
+        data["layout"] = copy.deepcopy(raw_layout)
+
+
 def _build_settings_change(form: Any) -> CommentedMap:
     old = store.load("settings.yaml")
+    if form.get("scope") == "tabs":
+        data = copy.deepcopy(old)
+        _apply_layout_fields(form, old, data)
+        return data
     data = CommentedMap()
 
     string_fields = [
@@ -3643,72 +3704,10 @@ def _build_settings_change(form: Any) -> CommentedMap:
     if ql:
         data["quicklaunch"] = ql
 
-    layout_names = form.getlist("layout_name")
-    raw_layout = old.get("layout")
-    old_layout = layout_mapping(raw_layout)
-    layout = CommentedMap()
-    for idx, name_value in enumerate(layout_names):
-        name = str(name_value).strip()
-        if not name:
-            continue
-        cfg = CommentedMap()
-        prefix = f"layout_{idx}_"
-        style = str(form.get(prefix + "style", "")).strip()
-        columns = str(form.get(prefix + "columns", "")).strip()
-        tab = str(form.get(prefix + "tab", "")).strip()
-        icon = str(form.get(prefix + "icon", "")).strip()
-        if style:
-            cfg["style"] = style
-        if columns:
-            try:
-                column_value = int(columns)
-            except ValueError as exc:
-                raise ConfigError(f"分组“{name}”的列数必须是整数。") from exc
-            if not 1 <= column_value <= 12:
-                raise ConfigError(f"分组“{name}”的列数必须在 1–12 之间。")
-            cfg["columns"] = column_value
-        if tab:
-            cfg["tab"] = tab
-        if icon:
-            cfg["icon"] = icon
-        extra_cfg = store.parse_fragment(str(form.get(prefix + "extra", "")), dict)
-        old_cfg = old_layout.get(name, {})
-        existing_options = old_cfg if isinstance(old_cfg, dict) else {}
-        if prefix + "tabIcon" in form:
-            tab_icon = str(form.get(prefix + "tabIcon", "")).strip()
-            if tab_icon and tab_icon not in NAVIGATION_ICONS and tab_icon != existing_options.get("tabIcon"):
-                raise ConfigError(f"分组“{name}”的导航图标无效。")
-            if tab and tab_icon:
-                cfg["tabIcon"] = tab_icon
-        elif "tabIcon" in existing_options:
-            cfg["tabIcon"] = copy.deepcopy(existing_options["tabIcon"])
-        if prefix + "useGroupColumns" in form:
-            if str(form[prefix + "useGroupColumns"]) == "1":
-                cfg["useGroupColumns"] = True
-        elif "useGroupColumns" in existing_options:
-            cfg["useGroupColumns"] = copy.deepcopy(existing_options["useGroupColumns"])
-        for key, default in (("iconsOnly", False), ("header", True), ("useEqualHeights", False), ("initiallyCollapsed", False)):
-            enabled = bool(form.get(prefix + key))
-            if enabled != default or key in existing_options and existing_options[key] is enabled:
-                cfg[key] = enabled
-        if isinstance(old_cfg, dict):
-            try:
-                extra_cfg = restore_masked_secrets(extra_cfg, old_cfg)
-            except ValueError as exc:
-                raise ConfigError(str(exc)) from exc
-        for key, value in extra_cfg.items():
-            if key not in cfg:
-                cfg[key] = value
-
-        was_configured = str(form.get(prefix + "configured", "0")) == "1"
-        if cfg or was_configured:
-            layout[name] = None if not cfg and old_cfg is None else cfg
-    if layout:
-        if isinstance(raw_layout, list):
-            data["layout"] = raw_layout
-        set_layout(data, layout)
-    elif raw_layout is not None and not old_layout:
-        data["layout"] = copy.deepcopy(raw_layout)
+    if "layout_name" in form:
+        _apply_layout_fields(form, old, data)
+    elif "layout" in old:
+        data["layout"] = copy.deepcopy(old["layout"])
 
     extra = store.parse_fragment(str(form.get("extra", "")), dict)
     try:
@@ -3721,8 +3720,11 @@ def _build_settings_change(form: Any) -> CommentedMap:
     return data
 
 
+@app.get("/compose/tabs", response_class=HTMLResponse)
 @app.get("/settings", response_class=HTMLResponse)
 def settings_page(request: Request, _: None = Depends(auth_guard)) -> HTMLResponse:
+    tabs_only = request.url.path == "/compose/tabs"
+    revision = store.revision(STRUCTURE_FILES)
     try:
         data = store.load("settings.yaml")
         values = _settings_values(data)
@@ -3743,7 +3745,8 @@ def settings_page(request: Request, _: None = Depends(auth_guard)) -> HTMLRespon
         "settings.html",
         context(
             request,
-            "settings",
+            "compose" if tabs_only else "settings",
+            tabs_only=tabs_only, revision=revision,
             values=values,
             ok=request.query_params.get("ok"),
             error=error,
@@ -3787,19 +3790,23 @@ async def preview_settings_change(request: Request, _: None = Depends(auth_guard
 async def save_settings(request: Request, _: None = Depends(auth_guard)) -> RedirectResponse:
     form = await request.form()
     verify_csrf(request, str(form.get("csrf", "")))
+    target = "/compose/tabs" if form.get("scope") == "tabs" else "/settings"
+    revision = str(form.get("revision") or store.revision(STRUCTURE_FILES))
     try:
         old = store.load("settings.yaml")
         data = _build_settings_change(form)
         script = navigation_icon_script(data)
         if not settings_changed(old, data) and script is None:
-            return redirect("/settings", ok="未检测到设置变化：settings.yaml 未写入，也没有生成新备份。")
+            return redirect(target, ok="未检测到设置变化：settings.yaml 未写入，也没有生成新备份。")
+        changes = {}
         if script is not None:
-            store.write_text("custom.js", script, actor(request), "update navigation icon helper")
+            changes["custom.js"] = script
         if settings_changed(old, data):
-            store.write_data("settings.yaml", data, actor(request), "update settings")
-        return redirect("/settings", ok="页面设置已保存。请在 Homepage 右下角点击刷新图标使设置重新生成。")
-    except ConfigError as exc:
-        return redirect("/settings", error=str(exc))
+            changes["settings.yaml"] = store.dump(data)
+        store.commit_edit(changes, STRUCTURE_FILES, revision, actor(request), "update settings")
+        return redirect(target, ok="页面设置已保存。请在 Homepage 右下角点击刷新图标使设置重新生成。")
+    except (ConfigError, OSError) as exc:
+        return redirect(target, error=str(exc))
 
 
 
@@ -4236,6 +4243,10 @@ def widgets_page(request: Request, _: None = Depends(auth_guard)) -> HTMLRespons
         error = request.query_params.get("error")
     except ConfigError as exc:
         rows, error = [], str(exc)
+    try:
+        tree = composer_groups()
+    except ConfigError as exc:
+        tree, error = [], str(exc)
     counts: dict[str, int] = {}
     for row in rows:
         counts[row["name"]] = counts.get(row["name"], 0) + 1
@@ -4245,7 +4256,7 @@ def widgets_page(request: Request, _: None = Depends(auth_guard)) -> HTMLRespons
         context(
             request,
             "widgets",
-            rows=rows,
+            rows=rows, tree=tree, tabs=list(dict.fromkeys(g["layout"]["tab"] for g in tree)),
             catalog=public_info_catalog(counts),
             categories=info_catalog_categories(),
             prerequisites=info_widget_prerequisites(),
