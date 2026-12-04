@@ -4,6 +4,9 @@
 <section class="page-heading">
   <div><h1>{{ title }}</h1><p>{{ subtitle }}</p></div>
   <div class="heading-actions">
+    {% if kind == 'bookmarks' and groups|selectattr('name', 'equalto', '快捷入口')|list %}
+    <a class="button secondary" href="#homepage-shortcuts">管理首页快捷入口</a>
+    {% endif %}
     <button class="button secondary" type="button" data-dialog-open="new-group-dialog">新建分组</button>
     <a class="button primary" href="/{{ kind }}/item/new">新增{{ '服务' if kind == 'services' else '书签' }}</a>
   </div>
@@ -20,7 +23,7 @@
 
 <div class="groups-stack">
 {% for group in groups %}
-  <section class="group-panel" data-group-panel data-kind="{{ kind }}" data-group-index="{{ group.index }}">
+  <section class="group-panel"{% if kind == 'bookmarks' and group.name == '快捷入口' %} id="homepage-shortcuts"{% endif %} data-group-panel data-kind="{{ kind }}" data-group-index="{{ group.index }}">
     <header class="group-header">
       <div>
         <h2>{{ group.name }}</h2>

@@ -142,6 +142,58 @@ def test_widget_mode_switching_preserves_entered_secret(page,browser_server):
     assert page.locator('input[type=checkbox][value=systems]').count() == 0
 
 
+def test_navigation_label_rename_and_reorder(page, browser_server):
+    url, _, data = browser_server
+    config = data.parent / "config"
+    path = config / "settings.yaml"
+    old = path.read_bytes()
+    script = config / "custom.js"
+    original_script = script.read_bytes() if script.exists() else None
+    try:
+        script.write_text("window.exampleHomepageCustomization = true;\n", encoding="utf-8")
+        path.write_text(
+            "layout:\n  Local:\n    tab: Services\n  Pins:\n    header: true\n"
+            "  Email:\n    tab: Network\n  Tools:\n    tab: Services\n",
+            encoding="utf-8",
+        )
+        page.goto(url + "/settings#settings-layout")
+        page.get_by_role("button", name="上移标签：Network").click()
+        editor = page.locator("[data-navigation-tabs-list]")
+        assert editor.get_by_role("textbox").first.input_value() == "Network"
+        editor.get_by_role("textbox", name="标签名称：Services").fill("常用服务")
+        editor.get_by_role("textbox", name="标签名称：Services").press("Enter")
+        editor.get_by_role("combobox", name="导航图标：常用服务").select_option("server")
+        assert page.locator("[data-layout-tab-name]").evaluate_all(
+            "(inputs) => inputs.slice(0, 4).map(input => input.value)"
+        ) == ["Network", "", "常用服务", "常用服务"]
+        local = editor.locator(".navigation-group").filter(has_text="Local")
+        local.get_by_text("样式", exact=True).click()
+        local.get_by_label("布局", exact=True).select_option("row")
+        local.get_by_label("列数", exact=True).fill("3")
+        local.get_by_label("在自定义首页使用此组列数").check()
+        local.get_by_role("button", name="应用样式").click()
+        editor.get_by_label("移动分组：Tools").select_option("Network")
+        page.get_by_role("button", name="保存设置").click()
+        page.locator("[data-settings-diff-output]").get_by_text("常用服务", exact=False).wait_for()
+        with page.expect_navigation():
+            page.locator("[data-settings-diff-confirm]").click()
+        text = path.read_text(encoding="utf-8")
+        assert text.index("Email:") < text.index("Local:")
+        assert text.count("tab: 常用服务") == 1
+        assert text.count("tab: Network") == 2
+        assert text.count("tabIcon: server") == 1
+        assert "columns: 3" in text and "useGroupColumns: true" in text
+        script_text = script.read_text(encoding="utf-8")
+        assert script_text.startswith("window.exampleHomepageCustomization = true;\n")
+        assert script_text.count("Homepage Admin navigation icons: begin") == 1
+    finally:
+        path.write_bytes(old)
+        if original_script is None:
+            script.unlink(missing_ok=True)
+        else:
+            script.write_bytes(original_script)
+
+
 def test_settings_and_customapi_form_save(page,browser_server):
     url,_,data=browser_server
     page.goto(url+'/widgets/new?type=customapi')

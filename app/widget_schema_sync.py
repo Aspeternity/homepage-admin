@@ -11,10 +11,13 @@ from urllib.request import Request, urlopen
 
 from ruamel.yaml import YAML
 
+from . import __version__
+from .homepage_compat import STABLE_SCHEMA_REF
+
 GITHUB_REPO = "gethomepage/homepage"
 DOCS_API = "https://api.github.com/repos/gethomepage/homepage/contents/docs/widgets/services"
 REGISTRY_RAW = "https://raw.githubusercontent.com/gethomepage/homepage/{ref}/src/widgets/widgets.js"
-USER_AGENT = "Homepage-Admin-Widget-Schema-Sync/0.5.6"
+USER_AGENT = f"Homepage-Admin-Widget-Schema-Sync/{__version__}"
 
 _SECRET_HINTS = (
     "password",
@@ -460,7 +463,7 @@ def _parse_registry(source: str) -> dict[str, str]:
 
 
 def fetch_official_widget_schemas(
-    ref: str = "v2.8.0",
+    ref: str = STABLE_SCHEMA_REF,
     timeout: float = 8.0,
     workers: int = 10,
     progress: Callable[[dict[str, Any]], None] | None = None,

@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from ruamel.yaml import YAML
 
@@ -1158,7 +1159,7 @@ def test_widget_schema_default_ref_matches_runtime_version() -> None:
 def test_sync_cli_default_ref_is_stable() -> None:
     from pathlib import Path
     source = (Path(__file__).resolve().parents[1] / "scripts" / "sync_widget_schema.py").read_text(encoding="utf-8")
-    assert 'parser.add_argument("--ref", default="v2.8.0")' in source
+    assert 'parser.add_argument("--ref", default=STABLE_SCHEMA_REF)' in source
     assert 'default="master"' not in source
 
 
@@ -2872,6 +2873,37 @@ def test_v046_settings_quicklaunch_custom_and_behavior_save() -> None:
             "target": "_blank",
             "suggestionUrl": "https://search.example.test/suggest?q=",
         }
+    finally:
+        path.write_text(original, encoding="utf-8")
+
+
+@pytest.mark.parametrize("list_format", [False, True])
+def test_settings_save_preserves_order_only_layout_changes(list_format) -> None:
+    client = TestClient(app)
+    csrf = login(client)
+    path = settings.config_dir / "settings.yaml"
+    original = path.read_text(encoding="utf-8")
+    try:
+        rows = [{"Local":{"tab":"Services"}}, {"Pins":None}, {"Links":{"tab":"Sites"}}]
+        yaml = YAML(typ="safe")
+        first_layout = rows if list_format else {k:v for row in rows for k,v in row.items()}
+        with path.open("w", encoding="utf-8") as file:
+            yaml.dump({"layout":first_layout}, file)
+        form = {
+            "csrf":csrf, "settings_form_version":"3", "layout_name":["Links","Pins","Local"],
+            "layout_0_header":"on", "layout_0_tab":"Sites", "layout_0_configured":"1",
+            "layout_1_header":"on", "layout_1_configured":"1",
+            "layout_2_header":"on", "layout_2_tab":"Services", "layout_2_configured":"1",
+        }
+        preview = client.post("/api/settings/preview", data=form)
+        assert preview.json()["changed"] is True
+        response = client.post("/settings", data=form, follow_redirects=False)
+        assert response.status_code == 303
+        after = yaml.load(path.read_text(encoding="utf-8"))["layout"]
+        assert isinstance(after, type(first_layout))
+        merged = {k:v for row in after for k,v in row.items()} if list_format else after
+        assert list(merged) == ["Links","Pins","Local"]
+        assert merged == {"Links":{"tab":"Sites"}, "Pins":None, "Local":{"tab":"Services"}}
     finally:
         path.write_text(original, encoding="utf-8")
 

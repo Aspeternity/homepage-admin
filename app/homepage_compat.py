@@ -12,9 +12,11 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 LATEST_RELEASE_API = "https://api.github.com/repos/gethomepage/homepage/releases/latest"
-SUPPORTED_THROUGH = "2.8.0"
-STABLE_SCHEMA_REF = "v2.8.0"
-USER_AGENT = "Homepage-Admin-Compatibility/0.5.6"
+from . import __version__
+
+SUPPORTED_THROUGH = "2.9.1"
+STABLE_SCHEMA_REF = f"v{SUPPORTED_THROUGH}"
+USER_AGENT = f"Homepage-Admin-Compatibility/{__version__}"
 
 _RELEASE_CACHE_LOCK = threading.RLock()
 _RELEASE_CACHE: dict[str, Any] = {"fetched_at": 0.0, "payload": None}

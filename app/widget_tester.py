@@ -159,7 +159,7 @@ async def _test_qbittorrent(config: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(items, list):
         raise WidgetTestError("qBittorrent 返回了非预期数据。")
     downloading = sum(1 for item in items if "dl" in str(item.get("state", "")).lower() or str(item.get("state", "")).lower() in {"downloading", "stalleddl", "metadl"})
-    seeding = sum(1 for item in items if "up" in str(item.get("state", "")).lower() or str(item.get("state", "")).lower() in {"uploading", "stalledup", "forcedup"})
+    seeding = sum(1 for item in items if item.get("state") in {"uploading", "stalledUP", "forcedUP"})
     return _result("qBittorrent API 认证成功。", [{"label": "Downloading", "value": downloading}, {"label": "Seeding", "value": seeding}, {"label": "Total", "value": len(items)}])
 
 

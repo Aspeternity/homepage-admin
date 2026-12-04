@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 from pathlib import Path
 from urllib.error import URLError
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from starlette.datastructures import FormData
@@ -66,7 +68,7 @@ def test_beszel_and_offline_stable_snapshot():
     assert WIDGET_CATALOG['qui']['category'] == '下载'
     assert WIDGET_CATALOG['bookorbit']['category'] == '媒体'
     snapshot = json.loads((Path(__file__).resolve().parents[1] / 'app/bundled_widget_schema.json').read_text())
-    assert snapshot['meta']['ref'] == 'v2.8.0'
+    assert snapshot['meta']['ref'] == 'v2.9.1'
     assert snapshot['meta']['error_count'] == 0
 
 
@@ -90,12 +92,36 @@ def test_schema_target_prefers_manual_then_detected_then_stable(monkeypatch, tmp
     from app import widget_catalog
     store = HomepageStore(tmp_path / 'config', tmp_path / 'data')
     monkeypatch.setattr(widget_catalog, 'store', store)
-    assert effective_schema_ref() == 'v2.8.0'
+    assert effective_schema_ref() == compat.STABLE_SCHEMA_REF
     store.save_homepage_compatibility_check({'current_version': '2.7.0'})
     assert effective_schema_ref() == 'v2.7.0'
     store.set_homepage_version_override('2.5.0', 'test')
     assert effective_schema_ref() == 'v2.5.0'
     assert compat.schema_ref_for_version('dev', '2.5.0') == 'dev'
+
+
+def test_arcane_v3_config_and_minimum_homepage_version():
+    assert compat.compatibility_summary('2.9.1')['supported_status'] == 'known'
+    assert compat.compatibility_summary('2.9.2')['supported_status'] == 'newer'
+    fields = {'widgets_0_type':'arcane','widgets_0_field_url':'http://arcane.example',
+              'widgets_0_field_env':'0','widgets_0_field_version':'2'}
+    configured = main._parse_widget_slot(FormData(fields), '0', [])
+    assert configured['env'] == 0
+    assert configured['version'] == 2
+    configs = {'services.yaml': [{'Tools':[{'Arcane':{'widget':configured}}]}]}
+    assert any('Arcane v3' in f['title'] for f in inspect_configuration(configs, '2.8.0', WIDGET_CATALOG, {}))
+    assert not any('Arcane v3' in f['title'] for f in inspect_configuration(configs, '2.9.1', WIDGET_CATALOG, {}))
+
+
+def test_qbittorrent_connection_test_matches_homepage_seeding_count(monkeypatch):
+    from app import widget_tester
+
+    async_client = httpx.AsyncClient
+    states = ['uploading', 'stalledUP', 'forcedUP', 'queuedUP', 'pausedUP', 'checkingUP', 'downloading']
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=[{'state':state} for state in states]))
+    monkeypatch.setattr(widget_tester.httpx, 'AsyncClient', lambda **_options: async_client(transport=transport))
+    result = asyncio.run(widget_tester._test_qbittorrent({'url':'http://qbittorrent.example'}))
+    assert {'label':'Seeding','value':3} in result['metrics']
 
 
 def test_configuration_findings_do_not_include_secret_values():

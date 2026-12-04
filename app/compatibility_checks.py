@@ -43,6 +43,8 @@ def inspect_configuration(configs: dict, version: str, catalog: dict, schema: di
         minimum = minimums.get(widget_type)
         if minimum and compare_versions(version, minimum) == -1:
             add(f"{widget_type} 需要更新的 Homepage", f"{path}：需要 Homepage v{minimum} 或更新版本。", "warning", "/yaml/services.yaml")
+        if widget_type == "arcane" and str(widget.get("version")) == "2" and compare_versions(version, "2.9.0") == -1:
+            add("Arcane v3 Widget 需要 Homepage v2.9.0+", f"{path}：当前 Homepage 不支持 Arcane 的 Widget version: 2。", "warning", "/yaml/services.yaml")
         definition = catalog.get(widget_type)
         if definition:
             allowed = display_fields_for_config(definition, widget)
