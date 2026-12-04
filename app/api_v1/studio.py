@@ -98,11 +98,15 @@ class ReorderGroupsPayload(BaseModel):
 
 class TabActionPayload(BaseModel):
     revision: str
-    action: Literal["rename", "icon", "reorder"]
+    action: Literal["create", "delete", "rename", "icon", "reorder"]
     tab: str = ""
     new_name: str = ""
     icon: str = ""
     ordered_tabs: list[str] = Field(default_factory=list)
+    initial_group_name: str = ""
+    initial_group_kind: Literal["services", "bookmarks"] = "services"
+    initial_columns: int | None = Field(default=4, ge=1, le=12)
+    delete_groups: bool = False
 
 
 class WidgetInput(BaseModel):
@@ -692,18 +696,20 @@ title: My Homelab
 headerStyle: boxed
 layout:
   影音与媒体:
-    tab: Media
-    tabIcon: star
-    style: row
-    columns: 3
-  基础设施:
-    tab: Infra
+    tab: 本地服务
     tabIcon: server
     style: row
-    columns: 3
-  常用工具:
+    columns: 4
+  基础设施:
+    tab: 本地服务
+    tabIcon: server
     style: row
-    columns: 3
+    columns: 4
+  常用工具:
+    tab: 服务导航
+    tabIcon: grid
+    style: row
+    columns: 4
 """
         demo_widgets = """---
 - greeting:
@@ -946,8 +952,100 @@ async def update_tabs(payload: TabActionPayload, request: Request, _: None = Dep
         settings_data = store.load("settings.yaml")
         layout = layout_mapping(settings_data.get("layout"))
         orig_settings = store.dump(settings_data)
+        changes: dict[str, str] = {}
+        extra_meta: dict[str, Any] = {}
 
-        if payload.action == "rename":
+        if payload.action == "create":
+            tab_name = payload.tab.strip()
+            if not tab_name:
+                raise ConfigError("请填写标签名称。")
+            existing_tabs = {
+                str(cfg.get("tab") or "").casefold()
+                for cfg in layout.values()
+                if isinstance(cfg, dict) and str(cfg.get("tab") or "").strip()
+            }
+            if tab_name.casefold() in existing_tabs:
+                raise ConfigError("该标签名称已存在。")
+            icon = payload.icon.strip()
+            if icon and icon not in NAVIGATION_ICONS:
+                raise ConfigError("不支持的标签图标。")
+
+            kind = payload.initial_group_kind
+            filename = f"{kind}.yaml"
+            groups = store.load(filename)
+            orig_groups = store.dump(groups)
+            all_names = {
+                str(n).casefold()
+                for src in KINDS
+                for entry in (store.load(f"{src}.yaml") or [])
+                if isinstance(entry, dict)
+                for n in entry
+            } | {str(k).casefold() for k in layout}
+
+            requested_group = payload.initial_group_name.strip()
+            if requested_group:
+                if requested_group.casefold() in all_names:
+                    raise ConfigError(f"分组名称「{requested_group}」已被使用，请换一个初始分组名。")
+                group_name = requested_group
+            else:
+                group_name = tab_name
+                if group_name.casefold() in all_names:
+                    candidate = f"{tab_name} · 默认"
+                    idx = 2
+                    while candidate.casefold() in all_names:
+                        candidate = f"{tab_name} · 分组 {idx}"
+                        idx += 1
+                    group_name = candidate
+
+            groups.append(CommentedMap({group_name: CommentedSeq()}))
+            cfg = CommentedMap()
+            cfg["tab"] = tab_name
+            if icon:
+                cfg["tabIcon"] = icon
+            cfg["style"] = "row"
+            cfg["columns"] = payload.initial_columns or 4
+            layout[group_name] = cfg
+
+            if store.dump(groups) != orig_groups:
+                changes[filename] = store.dump(groups)
+            extra_meta["created_tab"] = tab_name
+            extra_meta["created_group"] = group_name
+
+        elif payload.action == "delete":
+            tab_name = payload.tab.strip()
+            if not tab_name:
+                raise ConfigError("请指定要删除的标签。")
+            matched_group_names = [
+                name for name, cfg in list(layout.items())
+                if isinstance(cfg, dict) and str(cfg.get("tab") or "") == tab_name
+            ]
+            if not matched_group_names:
+                raise ConfigError("找不到指定的标签。")
+
+            if payload.delete_groups:
+                matched_set = set(matched_group_names)
+                for src in KINDS:
+                    fname = f"{src}.yaml"
+                    src_groups = store.load(fname)
+                    orig_src = store.dump(src_groups)
+                    filtered = CommentedSeq(
+                        entry for entry in src_groups
+                        if not (isinstance(entry, dict) and len(entry) == 1 and next(iter(entry)) in matched_set)
+                    )
+                    if store.dump(filtered) != orig_src:
+                        changes[fname] = store.dump(filtered)
+                for gname in matched_group_names:
+                    layout.pop(gname, None)
+            else:
+                for gname in matched_group_names:
+                    cfg = layout.get(gname)
+                    if isinstance(cfg, dict):
+                        cfg.pop("tab", None)
+                        cfg.pop("tabIcon", None)
+                        if not cfg:
+                            layout.pop(gname, None)
+
+        elif payload.action == "rename":
             old_tab = payload.tab.strip()
             new_tab = payload.new_name.strip()
             if not old_tab or not new_tab:
@@ -990,7 +1088,6 @@ async def update_tabs(payload: TabActionPayload, request: Request, _: None = Dep
             layout = CommentedMap(sorted_items)
 
         set_layout(settings_data, layout)
-        changes: dict[str, str] = {}
         if store.dump(settings_data) != orig_settings:
             changes["settings.yaml"] = store.dump(settings_data)
             script = navigation_script_for_settings(settings_data, store.load("custom.js"))
@@ -998,7 +1095,7 @@ async def update_tabs(payload: TabActionPayload, request: Request, _: None = Dep
                 changes["custom.js"] = script
 
         backup_id = _commit_structure(changes, payload.revision, user, f"studio tab {payload.action}")
-        return {"backup_id": backup_id, **build_studio_state()}
+        return {"backup_id": backup_id, **extra_meta, **build_studio_state()}
 
     return await run_io(_op)
 

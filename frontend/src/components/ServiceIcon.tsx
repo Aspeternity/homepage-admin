@@ -18,13 +18,13 @@ export function ServiceIcon({ icon, name, abbr, kind = 'services', size = 'md' }
   }, [url]);
 
   const sizeClass =
-    size === 'sm' ? 'w-7 h-7 text-[11px]' : size === 'lg' ? 'w-10 h-10 text-sm' : 'w-8 h-8 text-xs';
+    size === 'sm' ? 'w-8 h-8 text-xs' : size === 'lg' ? 'w-12 h-12 text-base' : 'w-10 h-10 text-sm';
   const initials = (abbr || name || '?').trim().slice(0, 2).toUpperCase();
 
   if (url && !failed) {
     return (
       <span
-        className={`${sizeClass} rounded-xl bg-slate-200/80 dark:bg-slate-700/60 border border-line flex items-center justify-center shrink-0 overflow-hidden p-1.5 shadow-xs`}
+        className={`${sizeClass} rounded-xl bg-slate-100 dark:bg-slate-200/15 border border-line flex items-center justify-center shrink-0 overflow-hidden p-1.5 shadow-xs`}
       >
         <img
           src={url}

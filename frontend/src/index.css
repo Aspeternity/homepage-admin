@@ -82,7 +82,7 @@ html,
 body,
 #root {
   min-height: 100%;
-  font-size: 15px;
+  font-size: 16px;
 }
 
 body {
@@ -174,11 +174,11 @@ body {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.45rem;
-    height: 38px;
-    padding: 0 0.95rem;
-    border-radius: 0.6rem;
-    font-size: 0.875rem;
+    gap: 0.5rem;
+    height: 42px;
+    padding: 0 1.05rem;
+    border-radius: 0.65rem;
+    font-size: 0.9375rem;
     font-weight: 500;
     line-height: 1;
     border: 1px solid transparent;
@@ -195,10 +195,10 @@ body {
     cursor: not-allowed;
   }
   .btn-sm {
-    height: 32px;
-    padding: 0 0.72rem;
-    font-size: 0.8125rem;
-    border-radius: 0.5rem;
+    height: 36px;
+    padding: 0 0.85rem;
+    font-size: 0.875rem;
+    border-radius: 0.55rem;
   }
   .btn-primary {
     background: linear-gradient(180deg, var(--accent-main) 0%, color-mix(in srgb, var(--accent-2) 55%, var(--accent-main)) 100%);
@@ -252,19 +252,19 @@ body {
     width: 100%;
     background-color: var(--bg-surface-2);
     border: 1px solid var(--border-line);
-    border-radius: 0.55rem;
+    border-radius: 0.6rem;
     color: var(--text-ink);
-    font-size: 0.875rem;
+    font-size: 0.9375rem;
     transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
   }
   .input,
   .select {
-    height: 38px;
-    padding: 0 0.75rem;
+    height: 42px;
+    padding: 0 0.85rem;
   }
   .textarea {
-    padding: 0.6rem 0.75rem;
-    line-height: 1.55;
+    padding: 0.7rem 0.85rem;
+    line-height: 1.6;
     resize: vertical;
   }
   .input:hover:not(:disabled),
@@ -288,10 +288,10 @@ body {
   .badge {
     display: inline-flex;
     align-items: center;
-    gap: 0.25rem;
-    padding: 0.16rem 0.55rem;
+    gap: 0.3rem;
+    padding: 0.22rem 0.65rem;
     border-radius: 999px;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 500;
     line-height: 1.35;
     background-color: var(--bg-surface-2);

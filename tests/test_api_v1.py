@@ -271,3 +271,83 @@ def test_api_v1_studio_config_dir_and_seed_demo_guard() -> None:
         store.write_text("widgets.yaml", orig_widgets, "test", "restore widgets")
 
 
+def test_api_v1_tabs_create_reorder_rename_and_delete() -> None:
+    client = TestClient(app)
+    csrf = _api_login(client)
+    headers = {"x-csrf-token": csrf}
+
+    studio = client.get("/api/v1/studio").json()
+    rev = studio["revision"]
+
+    # Create Tab A + initial group
+    t1 = client.post(
+        "/api/v1/studio/tabs",
+        headers=headers,
+        json={
+            "revision": rev,
+            "action": "create",
+            "tab": "测试标签A",
+            "icon": "server",
+            "initial_group_name": "测试分组A1",
+            "initial_group_kind": "services",
+            "initial_columns": 4,
+        },
+    )
+    assert t1.status_code == 200, t1.text
+    d1 = t1.json()
+    assert d1["created_tab"] == "测试标签A"
+    assert any(t["name"] == "测试标签A" and t["icon"] == "server" for t in d1["tabs"])
+    assert any(g["name"] == "测试分组A1" and g["layout"]["tab"] == "测试标签A" for g in d1["groups"])
+    rev = d1["revision"]
+
+    # Create Tab B
+    t2 = client.post(
+        "/api/v1/studio/tabs",
+        headers=headers,
+        json={
+            "revision": rev,
+            "action": "create",
+            "tab": "测试标签B",
+            "icon": "mail",
+            "initial_group_name": "测试分组B1",
+        },
+    )
+    assert t2.status_code == 200, t2.text
+    d2 = t2.json()
+    rev = d2["revision"]
+
+    # Reorder: put 测试标签B before 测试标签A
+    tab_names = [t["name"] for t in d2["tabs"]]
+    reordered_names = ["测试标签B", "测试标签A"] + [n for n in tab_names if n not in {"测试标签A", "测试标签B"}]
+    ro = client.post(
+        "/api/v1/studio/tabs",
+        headers=headers,
+        json={"revision": rev, "action": "reorder", "ordered_tabs": reordered_names},
+    )
+    assert ro.status_code == 200, ro.text
+    ro_tabs = [t["name"] for t in ro.json()["tabs"]]
+    assert ro_tabs.index("测试标签B") < ro_tabs.index("测试标签A")
+    rev = ro.json()["revision"]
+
+    # Delete Tab B along with its group
+    del_b = client.post(
+        "/api/v1/studio/tabs",
+        headers=headers,
+        json={"revision": rev, "action": "delete", "tab": "测试标签B", "delete_groups": True},
+    )
+    assert del_b.status_code == 200, del_b.text
+    assert not any(t["name"] == "测试标签B" for t in del_b.json()["tabs"])
+    assert not any(g["name"] == "测试分组B1" for g in del_b.json()["groups"])
+    rev = del_b.json()["revision"]
+
+    # Delete Tab A along with its group (cleanup)
+    del_a = client.post(
+        "/api/v1/studio/tabs",
+        headers=headers,
+        json={"revision": rev, "action": "delete", "tab": "测试标签A", "delete_groups": True},
+    )
+    assert del_a.status_code == 200, del_a.text
+    assert not any(t["name"] == "测试标签A" for t in del_a.json()["tabs"])
+
+
+

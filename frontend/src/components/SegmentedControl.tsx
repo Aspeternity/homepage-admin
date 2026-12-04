@@ -29,8 +29,8 @@ export function SegmentedControl<T extends string>({
             key={opt.value}
             type="button"
             onClick={() => onChange(opt.value)}
-            className={`inline-flex items-center gap-1.5 rounded-md font-medium transition-all ${
-              size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-xs'
+            className={`inline-flex items-center gap-1.5 rounded-lg font-medium transition-all ${
+              size === 'sm' ? 'px-3 py-1.5 text-sm' : 'px-3.5 py-2 text-sm'
             } ${
               active
                 ? 'bg-surface text-ink shadow-xs border border-line/80'
@@ -41,7 +41,7 @@ export function SegmentedControl<T extends string>({
             <span>{opt.label}</span>
             {opt.count !== undefined && (
               <span
-                className={`text-[10px] px-1.5 rounded-full tabular ${
+                className={`text-xs px-1.5 py-0.5 rounded-full tabular ${
                   active ? 'bg-accent-soft text-accent' : 'bg-surface/60 text-subtle'
                 }`}
               >

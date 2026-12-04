@@ -126,46 +126,46 @@ export function AppShell() {
     return (
       <div className="flex flex-col h-full glass-rail border-r border-line select-none">
         {/* Brand */}
-        <div className={`h-14 px-3.5 flex items-center border-b border-line shrink-0 ${isCompact ? 'justify-center' : 'justify-between'}`}>
+        <div className={`h-16 px-4 flex items-center border-b border-line shrink-0 ${isCompact ? 'justify-center' : 'justify-between'}`}>
           <NavLink
             to="/compose"
             onClick={() => setMobileOpen(false)}
-            className="flex items-center gap-2.5 text-ink font-semibold tracking-tight min-w-0"
+            className="flex items-center gap-3 text-ink font-semibold tracking-tight min-w-0"
           >
-            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-violet-600 text-white grid place-items-center shadow-[0_4px_14px_-2px_rgba(99,102,241,0.55),inset_0_1px_0_rgba(255,255,255,0.28)] shrink-0">
-              <LayoutGrid className="w-4 h-4" />
+            <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-violet-600 text-white grid place-items-center shadow-[0_4px_14px_-2px_rgba(99,102,241,0.55),inset_0_1px_0_rgba(255,255,255,0.28)] shrink-0">
+              <LayoutGrid className="w-5 h-5" />
             </span>
             {!isCompact && (
               <div className="min-w-0">
-                <div className="text-[14.5px] leading-tight truncate">
+                <div className="text-[16px] leading-tight truncate">
                   Homepage <span className="text-muted font-normal">Admin</span>
                 </div>
-                <div className="text-[10.5px] text-subtle font-normal">Studio v{auth?.version || '0.6.0'}</div>
+                <div className="text-xs text-subtle font-normal mt-0.5">Studio v{auth?.version || '0.6.0'}</div>
               </div>
             )}
           </NavLink>
           {isMobile && (
             <button
               type="button"
-              className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-surface-2"
+              className="p-2 rounded-lg text-muted hover:text-ink hover:bg-surface-2"
               onClick={() => setMobileOpen(false)}
               aria-label="关闭导航"
             >
-              <X className="w-4 h-4" />
+              <X className="w-5 h-5" />
             </button>
           )}
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5" aria-label="主导航">
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5" aria-label="主导航">
           {NAV_SECTIONS.map((section) => (
             <div key={section.title}>
               {!isCompact && (
-                <div className="px-2.5 mb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-subtle">
+                <div className="px-3 mb-2 text-xs font-semibold uppercase tracking-wider text-subtle">
                   {section.title}
                 </div>
               )}
-              <div className="space-y-0.5">
+              <div className="space-y-1">
                 {section.items.map((item) => {
                   const Icon = item.icon;
                   return (
@@ -175,8 +175,8 @@ export function AppShell() {
                       title={isCompact ? item.label : undefined}
                       onClick={() => setMobileOpen(false)}
                       className={({ isActive }) =>
-                        `relative flex items-center gap-2.5 rounded-xl text-[13.5px] font-medium transition-all ${
-                          isCompact ? 'justify-center p-2.5' : 'px-3 py-2.5'
+                        `relative flex items-center gap-3 rounded-xl text-[15px] font-medium transition-all ${
+                          isCompact ? 'justify-center p-3' : 'px-3.5 py-2.5'
                         } ${
                           isActive
                             ? 'bg-accent-soft text-accent shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
@@ -187,9 +187,9 @@ export function AppShell() {
                       {({ isActive }) => (
                         <>
                           {isActive && !isCompact && (
-                            <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-accent" />
+                            <span className="absolute left-0 top-2 bottom-2 w-[3.5px] rounded-r-full bg-accent" />
                           )}
-                          <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-accent' : ''}`} />
+                          <Icon className={`w-[18px] h-[18px] shrink-0 ${isActive ? 'text-accent' : ''}`} />
                           {!isCompact && <span className="truncate">{item.label}</span>}
                         </>
                       )}
@@ -202,35 +202,35 @@ export function AppShell() {
         </nav>
 
         {/* Footer */}
-        <div className="p-2.5 border-t border-line space-y-2 shrink-0">
+        <div className="p-3 border-t border-line space-y-2 shrink-0">
           {!isCompact ? (
-            <div className="flex items-center gap-2 px-2 py-1.5 rounded-xl bg-surface-2/60 border border-line">
-              <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-500/20 to-violet-500/20 border border-accent/25 text-accent font-semibold text-xs grid place-items-center shrink-0">
+            <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-surface-2/60 border border-line">
+              <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500/20 to-violet-500/20 border border-accent/25 text-accent font-semibold text-sm grid place-items-center shrink-0">
                 {(auth?.username || 'A').slice(0, 1).toUpperCase()}
               </span>
               <div className="flex-1 min-w-0">
-                <div className="text-xs font-semibold text-ink truncate">{auth?.username || 'admin'}</div>
-                <div className="text-[10.5px] text-subtle">管理员</div>
+                <div className="text-sm font-semibold text-ink truncate">{auth?.username || 'admin'}</div>
+                <div className="text-xs text-subtle">管理员</div>
               </div>
               <button
                 type="button"
                 onClick={() => logout()}
-                className="p-1.5 rounded-lg text-muted hover:text-danger hover:bg-surface transition-colors"
+                className="p-2 rounded-lg text-muted hover:text-danger hover:bg-surface transition-colors"
                 title="退出登录"
                 aria-label="退出登录"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-4 h-4" />
               </button>
             </div>
           ) : (
             <button
               type="button"
               onClick={() => logout()}
-              className="w-full p-2 rounded-xl text-muted hover:text-danger hover:bg-surface-2 grid place-items-center"
+              className="w-full p-2.5 rounded-xl text-muted hover:text-danger hover:bg-surface-2 grid place-items-center"
               title="退出登录"
               aria-label="退出登录"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-5 h-5" />
             </button>
           )}
         </div>
@@ -243,7 +243,7 @@ export function AppShell() {
       {/* Desktop / Tablet Collapsible Glass Sidebar (visible from md: 768px up!) */}
       <aside
         className={`hidden md:block shrink-0 sticky top-0 h-screen transition-[width] duration-200 ${
-          collapsed ? 'w-[68px]' : 'w-[244px]'
+          collapsed ? 'w-[72px]' : 'w-[260px]'
         }`}
       >
         {renderSidebar(false)}
@@ -265,12 +265,12 @@ export function AppShell() {
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Sticky Glass Top Bar */}
-        <header className="sticky top-0 z-30 h-14 px-4 sm:px-6 glass-rail border-b border-line flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="sticky top-0 z-30 h-16 px-5 sm:px-7 glass-rail border-b border-line flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="md:hidden p-1.5 rounded-lg text-muted hover:text-ink hover:bg-surface-2"
+              className="md:hidden p-2 rounded-lg text-muted hover:text-ink hover:bg-surface-2"
               aria-label="打开导航"
             >
               <Menu className="w-5 h-5" />
@@ -278,48 +278,48 @@ export function AppShell() {
             <button
               type="button"
               onClick={toggleCollapse}
-              className="hidden md:inline-grid place-items-center p-1.5 rounded-lg text-muted hover:text-ink hover:bg-surface-2 transition-colors"
+              className="hidden md:inline-grid place-items-center p-2 rounded-lg text-muted hover:text-ink hover:bg-surface-2 transition-colors"
               title={collapsed ? '展开侧边栏' : '收起侧边栏'}
               aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
             >
               {collapsed ? (
-                <PanelLeftOpen className="w-4 h-4" />
+                <PanelLeftOpen className="w-5 h-5" />
               ) : (
-                <PanelLeftClose className="w-4 h-4" />
+                <PanelLeftClose className="w-5 h-5" />
               )}
             </button>
-            <div className="flex items-center gap-1.5 text-xs min-w-0">
+            <div className="flex items-center gap-2 text-sm min-w-0">
               <span className="hidden xl:inline whitespace-nowrap shrink-0 text-subtle">{currentMeta.group}</span>
               <span className="hidden xl:inline shrink-0 text-subtle/50">/</span>
-              <span className="font-semibold text-ink text-[13.5px] whitespace-nowrap truncate">{currentMeta.title}</span>
+              <span className="font-semibold text-ink text-[16px] whitespace-nowrap truncate">{currentMeta.title}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             {/* Command Palette Trigger */}
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              className="hidden sm:flex items-center gap-2 h-8 px-3 rounded-lg bg-surface-2/80 border border-line hover:border-line-strong text-xs text-muted hover:text-ink transition-all w-48 lg:w-64"
+              className="hidden sm:flex items-center gap-2.5 h-10 px-3.5 rounded-xl bg-surface-2/80 border border-line hover:border-line-strong text-sm text-muted hover:text-ink transition-all w-56 lg:w-72"
             >
-              <Search className="w-3.5 h-3.5 text-subtle shrink-0" />
+              <Search className="w-4 h-4 text-subtle shrink-0" />
               <span className="flex-1 text-left truncate">快速搜索或执行命令…</span>
-              <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-line text-subtle font-mono">
+              <kbd className="text-xs px-1.5 py-0.5 rounded bg-surface border border-line text-subtle font-mono">
                 ⌘K
               </kbd>
             </button>
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              className="sm:hidden p-1.5 rounded-lg text-muted hover:text-ink hover:bg-surface-2"
+              className="sm:hidden p-2 rounded-lg text-muted hover:text-ink hover:bg-surface-2"
               aria-label="命令搜索"
             >
-              <Search className="w-4 h-4" />
+              <Search className="w-5 h-5" />
             </button>
 
             {/* 3-Way Theme Pill */}
             <div
-              className="inline-flex items-center p-0.5 rounded-lg bg-surface-2/90 border border-line"
+              className="inline-flex items-center p-1 rounded-xl bg-surface-2/90 border border-line"
               role="group"
               aria-label="主题切换"
             >
@@ -337,13 +337,13 @@ export function AppShell() {
                   title={label}
                   aria-label={label}
                   aria-pressed={mode === key}
-                  className={`p-1.5 rounded-md transition-all ${
+                  className={`p-2 rounded-lg transition-all ${
                     mode === key
                       ? 'bg-surface text-accent shadow-xs'
                       : 'text-muted hover:text-ink'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-4 h-4" />
                 </button>
               ))}
             </div>

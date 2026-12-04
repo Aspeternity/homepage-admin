@@ -13,6 +13,7 @@ interface GroupDrawerProps {
   studio: StudioState;
   editingGroup: StudioGroup | null;
   defaultTab?: string;
+  defaultKind?: 'services' | 'bookmarks';
   onSaved: (next: StudioState) => void;
   onClose: () => void;
 }
@@ -36,6 +37,7 @@ export function GroupDrawer({
   studio,
   editingGroup,
   defaultTab = '',
+  defaultKind = 'services',
   onSaved,
   onClose,
 }: GroupDrawerProps) {
@@ -53,12 +55,19 @@ export function GroupDrawer({
       setKind(editingGroup.kind === 'bookmarks' ? 'bookmarks' : 'services');
       setLayout({ ...EMPTY_LAYOUT, ...editingGroup.layout });
     } else {
+      const matchedTab = studio.tabs.find((t) => t.name === defaultTab);
       setName('');
-      setKind('services');
-      setLayout({ ...EMPTY_LAYOUT, tab: defaultTab });
+      setKind(defaultKind);
+      setLayout({
+        ...EMPTY_LAYOUT,
+        tab: defaultTab,
+        tabIcon: matchedTab?.icon || '',
+        style: 'row',
+        columns: 4,
+      });
     }
     setConfirmDelete(false);
-  }, [open, editingGroup, defaultTab]);
+  }, [open, editingGroup, defaultTab, defaultKind, studio.tabs]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
