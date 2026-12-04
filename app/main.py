@@ -37,7 +37,7 @@ from .docker_client import (
     recommend_group_index,
 )
 from .secrets import SECRET_PLACEHOLDER, mask_secrets, restore_masked_secrets
-from .security import ensure_csrf, login_limiter, require_auth, verify_csrf, verify_password
+from .security import ensure_csrf, login_limiter, require_auth, verify_credentials, verify_csrf, verify_password
 from .settings import settings
 from .store import ALLOWED_FILES, ConfigError, deep_plain, store
 from .proxmox_client import (
@@ -132,12 +132,18 @@ proxmox_discovery = ProxmoxDiscoveryClient()
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
-    if not request.url.path.startswith("/static/"):
+    if not request.url.path.startswith(("/static/", "/assets/")):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Pragma"] = "no-cache"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "same-origin"
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: https: http:; font-src 'self' data:; connect-src 'self'; "
+        "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+    )
     return response
 
 
@@ -480,6 +486,34 @@ def _docker_host_id(prefix: str, value: str) -> str:
     return f"{prefix}-{slug}-{digest}"
 
 
+def _safe_config_file_path(rel_path: str) -> str:
+    raw = str(rel_path or "").strip()
+    if not raw or Path(raw).is_absolute():
+        raise ConfigError("TLS 证书路径必须是配置目录内的相对路径。")
+    config_root = settings.config_dir.resolve()
+    resolved = (config_root / raw).resolve()
+    try:
+        resolved.relative_to(config_root)
+    except ValueError as exc:
+        raise ConfigError("TLS 证书路径不能越出 Homepage 配置目录。") from exc
+    return str(resolved)
+
+
+def _same_origin_url(left: str, right: str) -> bool:
+    if not left or not right:
+        return False
+    a = urlparse(left.strip())
+    b = urlparse(right.strip())
+    if a.scheme.lower() != b.scheme.lower():
+        return False
+    if (a.hostname or "").lower() != (b.hostname or "").lower():
+        return False
+    default_ports = {"http": 80, "https": 443}
+    port_a = a.port or default_ports.get(a.scheme.lower())
+    port_b = b.port or default_ports.get(b.scheme.lower())
+    return port_a == port_b
+
+
 def _docker_client_from_url_and_yaml(url: str, server: dict[str, Any] | None = None) -> DockerDiscoveryClient | None:
     if not url:
         return None
@@ -494,9 +528,9 @@ def _docker_client_from_url_and_yaml(url: str, server: dict[str, Any] | None = N
         cert_file = str(tls.get("certFile") or "").strip()
         key_file = str(tls.get("keyFile") or "").strip()
         if ca:
-            verify = str((settings.config_dir / ca).resolve())
+            verify = _safe_config_file_path(ca)
         if cert_file and key_file:
-            cert = (str((settings.config_dir / cert_file).resolve()), str((settings.config_dir / key_file).resolve()))
+            cert = (_safe_config_file_path(cert_file), _safe_config_file_path(key_file))
     return DockerDiscoveryClient(str(url), headers=safe_headers, verify=verify, cert=cert)
 
 
@@ -867,7 +901,7 @@ async def login(request: Request) -> HTMLResponse:
             {"request": request, "error": "尝试次数过多，请稍后再试。", "version": __version__},
             status_code=429,
         )
-    if username != auth_store.username() or not verify_password(password):
+    if not await asyncio.to_thread(verify_credentials, username, password):
         login_limiter.record_failure(ip)
         return templates.TemplateResponse(
             request,
@@ -879,6 +913,7 @@ async def login(request: Request) -> HTMLResponse:
     request.session.clear()
     request.session["authenticated"] = True
     request.session["username"] = username
+    request.session["session_version"] = auth_store.session_version()
     ensure_csrf(request)
     return RedirectResponse("/compose", status_code=303)
 
@@ -1542,18 +1577,25 @@ async def preview_service_change(request: Request, _: None = Depends(auth_guard)
 
 @app.post("/api/widgets/test")
 async def test_widget_connection(request: Request, _: None = Depends(auth_guard)) -> JSONResponse:
-    payload = await request.json()
     verify_csrf(request, request.headers.get("x-csrf-token", ""))
+    try:
+        payload = await request.json()
+    except ValueError:
+        return JSONResponse({"ok": False, "error": "请求体不是有效的 JSON。"}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"ok": False, "error": "请求体必须是 JSON 对象。"}, status_code=400)
     widget_type = str(payload.get("type", "")).strip().lower()
     raw_config = payload.get("config") if isinstance(payload.get("config"), dict) else {}
     try:
         config: dict[str, Any] = {}
-        schema = WIDGET_CATALOG.get(widget_type, {})
+        schema = public_catalog().get(widget_type, {})
         for field in schema.get("fields", []):
             name = str(field.get("name", ""))
             if not name:
                 continue
-            raw = raw_config.get(name, "")
+            raw = raw_config.get(name)
+            if raw is None:
+                continue
             kind = str(field.get("kind", "text"))
             if kind == "secret":
                 if str(raw).strip():
@@ -1566,12 +1608,22 @@ async def test_widget_connection(request: Request, _: None = Depends(auth_guard)
             if value is not None:
                 config[name] = value
 
-        # Reuse an already-saved secret without sending it to the browser.
+        # Merge optional extra YAML fields for testing.
+        raw_extra = str(payload.get("extra", "") or "").strip()
+        if raw_extra:
+            extra_map = store.parse_mapping(raw_extra)
+            for k, v in extra_map.items():
+                if k not in config:
+                    config[k] = v
+
+        # Reuse an already-saved secret only when testing the same saved origin URL (prevents SSRF secret exfiltration).
         item_raw = str(payload.get("item_index", "")).strip()
         original_index = int(payload.get("original_index", -1))
         if item_raw and original_index >= 0:
             gi = int(payload.get("group_index", 0))
             ii = int(item_raw)
+            if gi < 0 or ii < 0:
+                raise ConfigError("无效的分组或服务索引。")
             data = store.load("services.yaml")
             _, items = first_pair(data[gi])
             _, details = first_pair(items[ii])
@@ -1580,9 +1632,17 @@ async def test_widget_connection(request: Request, _: None = Depends(auth_guard)
                 if original_index < len(old_widgets):
                     old_widget = old_widgets[original_index]
                     if str(old_widget.get("type", "")).lower() == widget_type:
-                        for secret_name in catalog_secret_names(widget_type):
-                            if secret_name not in config and old_widget.get(secret_name):
-                                config[secret_name] = old_widget[secret_name]
+                        stored_url = str(old_widget.get("url") or "").strip()
+                        requested_url = str(config.get("url") or "").strip()
+                        same_target = (not stored_url and not requested_url) or _same_origin_url(stored_url, requested_url)
+                        if same_target:
+                            for secret_name in catalog_secret_names(widget_type):
+                                if secret_name not in config and old_widget.get(secret_name):
+                                    config[secret_name] = old_widget[secret_name]
+                        else:
+                            missing_secret = [s for s in catalog_secret_names(widget_type) if s not in config and old_widget.get(s)]
+                            if missing_secret:
+                                raise WidgetTestError("目标地址已变更；出于安全考虑不会自动向新地址发送已保存的密钥，请重新填写密钥后再测试。")
 
         result = await test_widget(widget_type, config)
         return JSONResponse({"ok": True, **result})
@@ -2353,14 +2413,18 @@ async def proxmox_node_test(request: Request, _: None = Depends(auth_guard)) -> 
     try:
         existing_cfg = store.load("proxmox.yaml").get(original_name) if original_name else None
         if isinstance(existing_cfg, dict):
+            stored_url = str(existing_cfg.get("url") or "")
             if not name:
                 name = original_name
             if not url:
-                url = str(existing_cfg.get("url") or "")
+                url = stored_url
             if not token:
                 token = str(existing_cfg.get("token") or "")
             if not secret:
-                secret = str(existing_cfg.get("secret") or "")
+                if _same_origin_url(stored_url, url):
+                    secret = str(existing_cfg.get("secret") or "")
+                elif existing_cfg.get("secret"):
+                    raise ConfigError("Proxmox 地址已变更；出于安全考虑不会向新地址发送已保存的 Secret，请重新填写 Secret。")
         name, url, token, secret = _validate_proxmox_connection_values(name, url, token, secret)
         connection = ProxmoxConnection(name, url, token, secret)
         nodes = await proxmox_discovery.list_nodes(connection)
@@ -2858,11 +2922,15 @@ async def docker_host_test(request: Request, _: None = Depends(auth_guard)) -> J
                 "public_host": str(form.get("public_host", "")),
             })
             existing_server = homepage_docker_servers().get(str(form.get("homepage_server", "") or ""))
-            client = _docker_client_from_url_and_yaml(validated["url"], existing_server) if existing_server else DockerDiscoveryClient(validated["url"])
+            stored_docker_url = str(existing_server.get("url") or "") if isinstance(existing_server, dict) else ""
+            if existing_server and _same_origin_url(stored_docker_url, validated["url"]):
+                client = _docker_client_from_url_and_yaml(validated["url"], existing_server)
+            else:
+                client = DockerDiscoveryClient(validated["url"])
             label = validated["url"]
-        if not client.ping():
+        if not await asyncio.to_thread(client.ping):
             raise ConfigError("Docker API /_ping 不可达。")
-        containers = client.list_containers()
+        containers = await asyncio.to_thread(client.list_containers)
         running = sum(1 for item in containers if str(item.get("state")) == "running")
         return JSONResponse({"ok": True, "message": f"{label} 连接成功：{len(containers)} 个容器，{running} 个运行中。", "containers": len(containers), "running": running})
     except Exception as exc:
@@ -3341,17 +3409,23 @@ NAVIGATION_ICONS = {
 
 
 def navigation_icon_script(data: dict) -> str | None:
-    if not any(isinstance(config, dict) and (
-        config.get("useGroupColumns") is True or config.get("tab") and str(config.get("tabIcon")) in NAVIGATION_ICONS
+    start = "/* Homepage Admin navigation icons: begin */"
+    end = "/* Homepage Admin navigation icons: end */"
+    needs_helper = any(
+        isinstance(config, dict) and (
+            config.get("useGroupColumns") is True or config.get("tab") and str(config.get("tabIcon")) in NAVIGATION_ICONS
+        )
+        for config in layout_mapping(data.get("layout")).values()
     )
-               for config in layout_mapping(data.get("layout")).values()):
-        return None
     current = store.load("custom.js")
+    if not needs_helper:
+        if start in current and end in current and current.count(start) == 1 and current.count(end) == 1 and current.index(start) < current.index(end):
+            cleaned = (current[:current.index(start)].rstrip() + "\n" + current[current.index(end) + len(end):].lstrip()).strip()
+            return (cleaned + "\n") if cleaned else ""
+        return None
     helper = (BASE_DIR / "static" / "homepage-navigation.js").read_text(encoding="utf-8").strip()
     if helper in current:
         return None
-    start = "/* Homepage Admin navigation icons: begin */"
-    end = "/* Homepage Admin navigation icons: end */"
     if start in current or end in current:
         if current.count(start) != 1 or current.count(end) != 1 or current.index(start) >= current.index(end):
             raise ConfigError("custom.js 中的导航图标标记不完整，请检查高级编辑。")
@@ -4508,7 +4582,7 @@ async def save_yaml(filename: str, request: Request, _: None = Depends(auth_guar
                 restored = restore_masked_secrets(edited, original)
             except ValueError as exc:
                 raise ConfigError(str(exc)) from exc
-            if deep_plain(restored) == deep_plain(original):
+            if store.dump(restored) == store.dump(original):
                 suffix = "" if masked else "?reveal=1"
                 separator = "&" if suffix else "?"
                 return RedirectResponse(f"/yaml/{filename}{suffix}{separator}ok={quote(filename + ' 没有实际变化，未写入，也没有生成备份。')}", status_code=303)
@@ -4690,10 +4764,24 @@ async def delete_all_backups(request: Request, _: None = Depends(auth_guard)) ->
 
 
 @app.exception_handler(ConfigError)
-def config_error_handler(request: Request, exc: ConfigError) -> HTMLResponse:
+def config_error_handler(request: Request, exc: ConfigError):
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     return templates.TemplateResponse(
         request,
         "error.html",
         context(request, "", title="配置错误", message=str(exc)),
         status_code=400,
+    )
+
+
+@app.exception_handler(AuthError)
+def auth_error_handler(request: Request, exc: AuthError):
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=503)
+    return templates.TemplateResponse(
+        request,
+        "error.html",
+        context(request, "", title="认证配置异常", message=str(exc)),
+        status_code=503,
     )

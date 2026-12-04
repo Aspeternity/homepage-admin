@@ -151,7 +151,7 @@
   <section class="form-card">
     <div class="section-heading"><div><h2>Glances</h2><p class="section-help">Glances 必须以 Web Server 模式运行；可添加多个 Glances Info Widget。</p></div></div>
     <div class="form-grid three aligned-fields">
-      <label class="span-2">Glances URL<input name="url" value="{{ values.url or '' }}" required placeholder="http://192.0.2.20:61208"><small class="field-help">不要使用与部署者强相关的示例地址；这里使用文档保留 TEST-NET IP。</small></label>
+      <label class="span-2">Glances URL<input name="url" value="{{ values.url or '' }}" required placeholder="http://192.0.2.20:61208"><small class="field-help">填写 Glances Web Server 地址（默认端口 61208）。</small></label>
       <label>版本<select name="version"><option value="">默认 · 3</option><option value="3" {% if values.version|string == '3' %}selected{% endif %}>3</option><option value="4" {% if values.version|string == '4' %}selected{% endif %}>4</option></select><small class="field-help">Glances v4 或更高版本填写 4。</small></label>
       <label>用户名<input name="username" value="{{ values.username or '' }}" autocomplete="username"><small class="field-help">仅启用认证时需要。</small></label>
       <label>密码<input type="password" name="password" value="{{ values.password or '' }}" autocomplete="new-password"><small class="field-help">敏感字段保存后不会明文回显。</small></label>

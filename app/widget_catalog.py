@@ -4,6 +4,8 @@ from typing import Any, Callable
 
 import copy
 import json
+import os
+import tempfile
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -476,6 +478,9 @@ HOMEPAGE_2X_SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
 BUILTIN_WIDGET_CATALOG: dict[str, dict[str, Any]] = _build_catalog()
 WIDGET_CATALOG: dict[str, dict[str, Any]] = copy.deepcopy(BUILTIN_WIDGET_CATALOG)
 _SCHEMA_LOCK = threading.RLock()
+_SYNC_NETWORK_LOCK = threading.Lock()
+_SYNC_FAILURES = 0
+_SYNC_BACKOFF_UNTIL: datetime | None = None
 _SCHEMA_STATE: dict[str, Any] = {
     "source": "bundled",
     "ref": getattr(settings, "widget_schema_ref", "dev"),
@@ -683,9 +688,17 @@ def _previous_schema_snapshot() -> dict[str, dict[str, Any]]:
 def _write_cache(widgets: dict[str, dict[str, Any]], meta: dict[str, Any]) -> None:
     path = _cache_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps({"schema_version": 1, "meta": meta, "widgets": widgets}, ensure_ascii=False, indent=2), encoding="utf-8")
-    temp.replace(path)
+    fd, temp_name = tempfile.mkstemp(prefix=".widget-schema-cache.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump({"schema_version": 1, "meta": meta, "widgets": widgets}, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
 
 
 def sync_widget_schema(
@@ -693,8 +706,9 @@ def sync_widget_schema(
     force: bool = True,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    with _SCHEMA_LOCK:
-        # Keep concurrent manual/automatic syncs from hammering GitHub.
+    global _SYNC_FAILURES, _SYNC_BACKOFF_UNTIL
+    with _SYNC_NETWORK_LOCK:
+        # Keep concurrent manual/automatic syncs from hammering GitHub without blocking web reads.
         if not force and not widget_schema_sync_due():
             return widget_schema_status()
         try:
@@ -706,7 +720,8 @@ def sync_widget_schema(
                     "total": 0,
                     "percent": 1,
                 })
-            previous_widgets = _previous_schema_snapshot()
+            with _SCHEMA_LOCK:
+                previous_widgets = _previous_schema_snapshot()
             widgets, meta = fetch_official_widget_schemas(
                 ref=effective_schema_ref(),
                 timeout=float(getattr(settings, "widget_schema_timeout", 8.0)),
@@ -727,6 +742,8 @@ def sync_widget_schema(
             _write_cache(widgets, meta)
             meta["last_error"] = ""
             _apply_catalog(_merge_synced_catalog(widgets), meta)
+            _SYNC_FAILURES = 0
+            _SYNC_BACKOFF_UNTIL = None
             status = widget_schema_status()
             if progress_callback:
                 progress_callback({
@@ -738,7 +755,11 @@ def sync_widget_schema(
                 })
             return status
         except Exception as exc:
-            _SCHEMA_STATE["last_error"] = str(exc)
+            _SYNC_FAILURES += 1
+            backoff_minutes = min(60, 5 * (2 ** min(_SYNC_FAILURES - 1, 4)))
+            _SYNC_BACKOFF_UNTIL = datetime.now(timezone.utc) + timedelta(minutes=backoff_minutes)
+            with _SCHEMA_LOCK:
+                _SCHEMA_STATE["last_error"] = str(exc)
             raise
 
 
@@ -903,12 +924,16 @@ def widget_schema_schedule_label() -> str:
     return f"每 {max(1, int(prefs.get('interval_hours') or 24))} 小时"
 
 def sync_widget_schema_if_due() -> dict[str, Any]:
-    if not widget_schema_sync_due():
+    now_utc = datetime.now(timezone.utc)
+    if _SYNC_BACKOFF_UNTIL is not None and now_utc < _SYNC_BACKOFF_UNTIL:
+        return widget_schema_status()
+    if not widget_schema_sync_due(now_utc):
         return widget_schema_status()
     return sync_widget_schema(force=False)
 
 
 def import_widget_schema_json(raw: str) -> dict[str, Any]:
+    global _SYNC_FAILURES, _SYNC_BACKOFF_UNTIL
     try:
         payload = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -923,46 +948,51 @@ def import_widget_schema_json(raw: str) -> dict[str, Any]:
         raise ValueError("Schema JSON 必须是 widgets 映射或包含 widgets 的缓存对象。")
     if len(widgets) < 20 or not all(isinstance(key, str) and isinstance(value, dict) for key, value in widgets.items()):
         raise ValueError("Schema 数量或格式异常，至少需要 20 个 Widget 映射。")
-    previous_widgets = _previous_schema_snapshot()
-    meta["diff"] = _schema_diff(previous_widgets, widgets)
-    meta.update({
-        "source": "manual-import",
-        "ref": str(meta.get("ref") or getattr(settings, "widget_schema_ref", "dev")),
-        "synced_at": str(meta.get("synced_at") or datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")),
-        "widget_count": len(widgets),
-        "last_error": "",
-    })
-    _write_cache(widgets, meta)
-    _apply_catalog(_merge_synced_catalog(widgets), meta)
+    with _SYNC_NETWORK_LOCK:
+        with _SCHEMA_LOCK:
+            previous_widgets = _previous_schema_snapshot()
+        meta["diff"] = _schema_diff(previous_widgets, widgets)
+        meta.update({
+            "source": "manual-import",
+            "ref": str(meta.get("ref") or getattr(settings, "widget_schema_ref", "dev")),
+            "synced_at": str(meta.get("synced_at") or datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")),
+            "widget_count": len(widgets),
+            "last_error": "",
+        })
+        _write_cache(widgets, meta)
+        _apply_catalog(_merge_synced_catalog(widgets), meta)
+        _SYNC_FAILURES = 0
+        _SYNC_BACKOFF_UNTIL = None
     return widget_schema_status()
 
 
 def reset_widget_schema_cache() -> dict[str, Any]:
-    path = _cache_path()
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        pass
+    global _SYNC_FAILURES, _SYNC_BACKOFF_UNTIL
+    with _SYNC_NETWORK_LOCK:
+        path = _cache_path()
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
-    # Prefer the official snapshot bundled into the image by GitHub Actions.
-    # This keeps every auto-generated form available even when runtime GitHub
-    # access is temporarily unavailable. Fall back to the hand-maintained
-    # directory only for development/source archives that have no snapshot.
-    if load_bundled_widget_schema():
-        _SCHEMA_STATE["last_error"] = ""
-        return widget_schema_status()
+        _SYNC_FAILURES = 0
+        _SYNC_BACKOFF_UNTIL = None
+        if load_bundled_widget_schema():
+            with _SCHEMA_LOCK:
+                _SCHEMA_STATE["last_error"] = ""
+            return widget_schema_status()
 
-    state = {
-        "source": "bundled-fallback",
-        "ref": getattr(settings, "widget_schema_ref", "dev"),
-        "synced_at": None,
-        "document_count": 0,
-        "registry_count": 0,
-        "error_count": 0,
-        "errors": [],
-        "last_error": "",
-    }
-    _apply_catalog(copy.deepcopy(BUILTIN_WIDGET_CATALOG), state)
+        state = {
+            "source": "bundled-fallback",
+            "ref": getattr(settings, "widget_schema_ref", "dev"),
+            "synced_at": None,
+            "document_count": 0,
+            "registry_count": 0,
+            "error_count": 0,
+            "errors": [],
+            "last_error": "",
+        }
+        _apply_catalog(copy.deepcopy(BUILTIN_WIDGET_CATALOG), state)
     return widget_schema_status()
 
 
@@ -1042,5 +1072,6 @@ def catalog_categories() -> list[str]:
 
 
 def public_catalog() -> dict[str, dict[str, Any]]:
-    """Browser-safe catalog metadata (contains schemas, never user secrets)."""
-    return WIDGET_CATALOG
+    """Browser-safe catalog snapshot (contains schemas, never user secrets)."""
+    with _SCHEMA_LOCK:
+        return dict(WIDGET_CATALOG)

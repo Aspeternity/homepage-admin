@@ -8,7 +8,19 @@ from urllib.parse import urlparse
 import httpx
 
 
-SECRET_LABEL_MARKERS = ("password", "passwd", "secret", "token", "authorization", ".key")
+SECRET_LABEL_MARKERS = (
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "authorization",
+    ".key",
+    "apikey",
+    "api_key",
+    "api-key",
+    "cookie",
+    "private_key",
+)
 ALLOWED_LABEL_PREFIXES = ("homepage.", "com.docker.compose.", "org.opencontainers.image.")
 
 
@@ -96,7 +108,7 @@ class DockerDiscoveryClient:
             headers=self.headers or {},
             verify=self.verify,
             cert=self.cert,
-            follow_redirects=True,
+            follow_redirects=False,
         )
 
     def ping(self) -> bool:
@@ -199,6 +211,42 @@ SERVICE_PROFILES: list[dict[str, Any]] = [
     {"needles": ("rustdesk",), "icon": "sh-rustdesk", "widget": "", "description": "RustDesk 远程桌面", "kind": "远程桌面", "confidence": "高", "group_hints": ("Tools", "远程")},
     {"needles": ("1panel",), "icon": "sh-1panel", "widget": "", "description": "1Panel 服务器运维面板", "kind": "服务器面板", "confidence": "高", "group_hints": ("Tools", "管理")},
     {"needles": ("gethomepage/homepage", " homepage "), "icon": "sh-homepage", "widget": "", "description": "Homepage 导航面板", "kind": "导航面板", "confidence": "高", "group_hints": ("Tools", "导航")},
+    {"needles": ("plex",), "icon": "sh-plex", "widget": "plex", "description": "Plex 媒体服务器", "kind": "影音媒体", "confidence": "高", "group_hints": ("NAS", "媒体", "Media")},
+    {"needles": ("emby",), "icon": "sh-emby", "widget": "emby", "description": "Emby 媒体服务器", "kind": "影音媒体", "confidence": "高", "group_hints": ("NAS", "媒体", "Media")},
+    {"needles": ("sonarr",), "icon": "sh-sonarr", "widget": "sonarr", "description": "Sonarr 剧集自动管理", "kind": "影音自动化", "confidence": "高", "group_hints": ("NAS", "媒体", "Media")},
+    {"needles": ("radarr",), "icon": "sh-radarr", "widget": "radarr", "description": "Radarr 电影自动管理", "kind": "影音自动化", "confidence": "高", "group_hints": ("NAS", "媒体", "Media")},
+    {"needles": ("prowlarr",), "icon": "sh-prowlarr", "widget": "prowlarr", "description": "Prowlarr 索引器管理", "kind": "影音自动化", "confidence": "高", "group_hints": ("NAS", "媒体", "Media")},
+    {"needles": ("bazarr",), "icon": "sh-bazarr", "widget": "bazarr", "description": "Bazarr 字幕自动下载", "kind": "影音自动化", "confidence": "高", "group_hints": ("NAS", "媒体", "Media")},
+    {"needles": ("jellyseerr",), "icon": "sh-jellyseerr", "widget": "jellyseerr", "description": "Jellyseerr 影音请求管理", "kind": "影音媒体", "confidence": "高", "group_hints": ("NAS", "媒体", "Media")},
+    {"needles": ("overseerr",), "icon": "sh-overseerr", "widget": "overseerr", "description": "Overseerr 影音请求管理", "kind": "影音媒体", "confidence": "高", "group_hints": ("NAS", "媒体", "Media")},
+    {"needles": ("immich",), "icon": "sh-immich", "widget": "immich", "description": "Immich 自托管相册", "kind": "相册与文件", "confidence": "高", "group_hints": ("NAS", "媒体", "Photos")},
+    {"needles": ("nextcloud",), "icon": "sh-nextcloud", "widget": "nextcloud", "description": "Nextcloud 私有云盘", "kind": "相册与文件", "confidence": "高", "group_hints": ("NAS", "云盘", "Storage")},
+    {"needles": ("pihole", "pi-hole"), "icon": "sh-pi-hole", "widget": "pihole", "description": "Pi-hole DNS 广告拦截", "kind": "网络服务", "confidence": "高", "group_hints": ("Network", "网络", "Tools")},
+    {"needles": ("adguard",), "icon": "sh-adguard-home", "widget": "adguard", "description": "AdGuard Home DNS 过滤", "kind": "网络服务", "confidence": "高", "group_hints": ("Network", "网络", "Tools")},
+    {"needles": ("traefik",), "icon": "sh-traefik", "widget": "traefik", "description": "Traefik 云原生反向代理", "kind": "反向代理", "confidence": "高", "group_hints": ("Network", "网络", "Tools")},
+    {"needles": ("grafana",), "icon": "sh-grafana", "widget": "grafana", "description": "Grafana 监控大盘", "kind": "服务器监控", "confidence": "高", "group_hints": ("Monitoring", "监控", "Tools")},
+    {"needles": ("prometheus",), "icon": "sh-prometheus", "widget": "prometheus", "description": "Prometheus 指标采集", "kind": "服务器监控", "confidence": "高", "group_hints": ("Monitoring", "监控", "Tools")},
+    {"needles": ("uptime-kuma", "uptimekuma"), "icon": "sh-uptime-kuma", "widget": "uptimekuma", "description": "Uptime Kuma 服务可用性监控", "kind": "服务器监控", "confidence": "高", "group_hints": ("Monitoring", "监控", "Tools")},
+    {"needles": ("beszel",), "icon": "sh-beszel", "widget": "beszel", "description": "Beszel 轻量主机监控", "kind": "服务器监控", "confidence": "高", "group_hints": ("Monitoring", "监控", "Tools")},
+    {"needles": ("glances",), "icon": "sh-glances", "widget": "glances", "description": "Glances 系统实时监控", "kind": "服务器监控", "confidence": "高", "group_hints": ("Monitoring", "监控", "Tools")},
+    {"needles": ("paperless",), "icon": "sh-paperless-ngx", "widget": "paperlessngx", "description": "Paperless-ngx 文档归档", "kind": "文档站点", "confidence": "高", "group_hints": ("NAS", "文档", "Tools")},
+    {"needles": ("audiobookshelf",), "icon": "sh-audiobookshelf", "widget": "audiobookshelf", "description": "Audiobookshelf 有声书服务", "kind": "影音媒体", "confidence": "高", "group_hints": ("NAS", "媒体", "Media")},
+    {"needles": ("navidrome",), "icon": "sh-navidrome", "widget": "navidrome", "description": "Navidrome 私有音乐服务器", "kind": "影音媒体", "confidence": "高", "group_hints": ("NAS", "媒体", "Media")},
+    {"needles": ("gitea",), "icon": "sh-gitea", "widget": "gitea", "description": "Gitea 代码托管平台", "kind": "开发工具", "confidence": "高", "group_hints": ("Dev", "开发", "Tools")},
+    {"needles": ("forgejo",), "icon": "sh-forgejo", "widget": "gitea", "description": "Forgejo 代码托管平台", "kind": "开发工具", "confidence": "高", "group_hints": ("Dev", "开发", "Tools")},
+    {"needles": ("syncthing",), "icon": "sh-syncthing", "widget": "syncthing", "description": "Syncthing P2P 文件同步", "kind": "同步工具", "confidence": "高", "group_hints": ("NAS", "同步", "Tools")},
+    {"needles": ("frigate",), "icon": "sh-frigate", "widget": "frigate", "description": "Frigate AI 监控录像", "kind": "智能家居", "confidence": "高", "group_hints": ("Home", "智能家居", "Tools")},
+    {"needles": ("mealie",), "icon": "sh-mealie", "widget": "mealie", "description": "Mealie 食谱管理", "kind": "生活应用", "confidence": "高", "group_hints": ("Apps", "应用", "Tools")},
+    {"needles": ("stirling-pdf", "stirlingpdf"), "icon": "sh-stirling-pdf", "widget": "", "description": "Stirling PDF 工具箱", "kind": "工具服务", "confidence": "高", "group_hints": ("Tools", "应用")},
+    {"needles": ("alist", "openlist"), "icon": "sh-alist", "widget": "", "description": "AList 多网盘聚合挂载", "kind": "相册与文件", "confidence": "高", "group_hints": ("NAS", "云盘", "Tools")},
+    {"needles": ("komga",), "icon": "sh-komga", "widget": "komga", "description": "Komga 漫画媒体库", "kind": "影音媒体", "confidence": "高", "group_hints": ("NAS", "媒体", "Media")},
+    {"needles": ("calibre-web", "calibreweb"), "icon": "sh-calibre-web", "widget": "calibreweb", "description": "Calibre-Web 电子书库", "kind": "影音媒体", "confidence": "高", "group_hints": ("NAS", "媒体", "Media")},
+    {"needles": ("speedtest-tracker",), "icon": "sh-speedtest-tracker", "widget": "speedtest", "description": "Speedtest Tracker 网速监测", "kind": "网络服务", "confidence": "高", "group_hints": ("Network", "网络", "Monitoring")},
+    {"needles": ("tailscale",), "icon": "sh-tailscale", "widget": "tailscale", "description": "Tailscale 异地组网", "kind": "网络服务", "confidence": "高", "group_hints": ("Network", "网络", "Tools")},
+    {"needles": ("authentik",), "icon": "sh-authentik", "widget": "authentik", "description": "Authentik 统一身份认证", "kind": "安全认证", "confidence": "高", "group_hints": ("Tools", "安全", "Network")},
+    {"needles": ("minio",), "icon": "sh-minio", "widget": "", "description": "MinIO 对象存储", "kind": "存储服务", "confidence": "高", "group_hints": ("NAS", "存储", "Tools")},
+    {"needles": ("redis",), "icon": "sh-redis", "widget": "", "description": "Redis 内存缓存服务", "kind": "数据库", "confidence": "高", "group_hints": ("Tools", "数据库")},
+    {"needles": ("postgres",), "icon": "sh-postgresql", "widget": "", "description": "PostgreSQL 关系数据库", "kind": "数据库", "confidence": "高", "group_hints": ("Tools", "数据库")},
 ]
 
 

@@ -75,7 +75,13 @@ def edit_group(form, user, navigation_script):
                  if isinstance(entry, dict) for name in entry]
     original_settings = store.dump(settings)
     original_groups = store.dump(groups)
-    index = len(groups) if action == "create" else int(form["index"])
+    if action == "create":
+        index = len(groups)
+    else:
+        try:
+            index = int(form["index"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ConfigError("无效的分组索引。") from exc
     if action != "create" and not 0 <= index < len(groups):
         raise ConfigError("找不到要编辑的分组。")
     if action == "create":
@@ -126,9 +132,15 @@ def edit_group(form, user, navigation_script):
             if style not in {"", "row", "column"}:
                 raise ConfigError("无效的排列方式。")
             columns = str(form.get("columns", "")).strip()
-            if columns and not 1 <= int(columns) <= 12:
-                raise ConfigError("列数应介于 1 和 12。")
-            for key, value in (("style", style), ("columns", int(columns) if columns else None)):
+            col_int: int | None = None
+            if columns:
+                try:
+                    col_int = int(columns)
+                except ValueError as exc:
+                    raise ConfigError("列数必须是 1 到 12 的整数。") from exc
+                if not 1 <= col_int <= 12:
+                    raise ConfigError("列数应介于 1 和 12。")
+            for key, value in (("style", style), ("columns", col_int)):
                 if value:
                     cfg[key] = value
                 else:

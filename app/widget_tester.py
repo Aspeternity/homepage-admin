@@ -195,10 +195,14 @@ async def _test_transmission(config: dict[str, Any]) -> dict[str, Any]:
 
 async def _test_glances(config: dict[str, Any]) -> dict[str, Any]:
     url = _base(str(config.get("url") or ""))
-    version = int(config.get("version") or 3)
+    explicit_version = config.get("version")
+    version = int(explicit_version) if explicit_version not in (None, "") else 4
     auth = _basic_auth(config)
     async with httpx.AsyncClient(timeout=5.0, verify=False) as client:
         response = await client.get(f"{url}/api/{version}/status", auth=auth)
+        if response.status_code == 404 and explicit_version in (None, ""):
+            version = 3
+            response = await client.get(f"{url}/api/3/status", auth=auth)
     if response.status_code in {401, 403}:
         raise WidgetTestError("Glances API 认证失败。")
     response.raise_for_status()
@@ -208,12 +212,18 @@ async def _test_glances(config: dict[str, Any]) -> dict[str, Any]:
 async def _test_customapi(config: dict[str, Any]) -> dict[str, Any]:
     url = _base(str(config.get("url") or ""))
     method = str(config.get("method") or "GET").upper()
-    if method not in {"GET", "POST"}:
-        raise WidgetTestError("Custom API 测试目前支持 GET / POST。")
+    if method not in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}:
+        raise WidgetTestError("不支持的 HTTP 请求方法。")
     headers = config.get("headers") if isinstance(config.get("headers"), dict) else {}
     request_body = config.get("requestBody")
-    async with httpx.AsyncClient(timeout=6.0, verify=False, follow_redirects=True) as client:
-        response = await client.request(method, url, headers=headers, json=request_body if isinstance(request_body, (dict, list)) else None)
+    auth = _basic_auth(config)
+    kwargs: dict[str, Any] = {"headers": headers, "auth": auth}
+    if isinstance(request_body, (dict, list)):
+        kwargs["json"] = request_body
+    elif isinstance(request_body, str) and request_body:
+        kwargs["content"] = request_body.encode("utf-8")
+    async with httpx.AsyncClient(timeout=6.0, verify=False, follow_redirects=False) as client:
+        response = await client.request(method, url, **kwargs)
     if response.status_code >= 400:
         raise WidgetTestError(f"Custom API 返回 HTTP {response.status_code}。")
     content_type = response.headers.get("content-type", "")
@@ -266,5 +276,7 @@ async def test_widget(widget_type: str, config: dict[str, Any]) -> dict[str, Any
         raise WidgetTestError("无法建立连接：请检查地址、端口、DNS 或服务是否运行。") from exc
     except httpx.HTTPStatusError as exc:
         raise WidgetTestError(f"服务返回 HTTP {exc.response.status_code}。") from exc
+    except httpx.HTTPError as exc:
+        raise WidgetTestError(f"网络请求失败：{exc.__class__.__name__}") from exc
     except (ValueError, TypeError) as exc:
         raise WidgetTestError(f"服务返回数据无法解析：{exc}") from exc

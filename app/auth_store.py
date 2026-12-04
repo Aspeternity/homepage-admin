@@ -81,6 +81,15 @@ class AuthStore:
                 os.chmod(self.path, 0o600)
             except OSError:
                 pass
+            if hasattr(os, "O_DIRECTORY"):
+                try:
+                    dir_fd = os.open(str(self.data_dir), os.O_RDONLY | os.O_DIRECTORY)
+                    try:
+                        os.fsync(dir_fd)
+                    finally:
+                        os.close(dir_fd)
+                except OSError:
+                    pass
         finally:
             if os.path.exists(temp_name):
                 os.unlink(temp_name)
@@ -148,6 +157,50 @@ class AuthStore:
         if self.legacy_password_hash or self.legacy_password:
             return self.legacy_username or "admin"
         return str(self._read().get("username") or "").strip()
+
+    def session_version(self) -> int:
+        try:
+            return max(1, int(self._read().get("session_version") or 1))
+        except (TypeError, ValueError):
+            return 1
+
+    def change_credentials(
+        self,
+        current_password: str,
+        new_password: str,
+        new_username: str | None = None,
+    ) -> tuple[str, int]:
+        if self.legacy_password_hash or self.legacy_password:
+            raise AuthError("当前使用环境变量认证（ADMIN_PASSWORD / ADMIN_PASSWORD_HASH），请先移除旧环境变量后再在后台修改密码。")
+        if not self.verify_password(current_password):
+            raise AuthError("当前密码不正确。")
+        self.validate_password(new_password)
+        with FileLock(str(self.lock_path), timeout=15):
+            payload = self._read()
+            if not self._file_configured(payload):
+                raise AuthError("尚未初始化管理员账号。")
+            target_username = self.validate_username(new_username) if new_username and new_username.strip() else str(payload.get("username") or "").strip()
+            next_version = max(1, int(payload.get("session_version") or 1)) + 1
+            payload.update(
+                {
+                    "version": 1,
+                    "username": target_username,
+                    "password_hash": bcrypt.hashpw(
+                        new_password.encode("utf-8"), bcrypt.gensalt(rounds=12)
+                    ).decode("utf-8"),
+                    "session_version": next_version,
+                }
+            )
+            self._atomic_write(payload)
+        return target_username, next_version
+
+    def revoke_sessions(self) -> int:
+        with FileLock(str(self.lock_path), timeout=15):
+            payload = self._read()
+            next_version = max(1, int(payload.get("session_version") or 1)) + 1
+            payload["session_version"] = next_version
+            self._atomic_write(payload)
+        return next_version
 
     def session_secret(self) -> str:
         if self.session_secret_override:

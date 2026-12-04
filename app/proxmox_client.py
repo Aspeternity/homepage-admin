@@ -54,6 +54,8 @@ class ProxmoxDiscoveryClient:
             raise ProxmoxDiscoveryError("无法连接 Proxmox，请检查 URL、网络或证书入口。") from exc
         except httpx.HTTPStatusError as exc:
             raise ProxmoxDiscoveryError(f"Proxmox 返回 HTTP {exc.response.status_code}。") from exc
+        except httpx.HTTPError as exc:
+            raise ProxmoxDiscoveryError(f"Proxmox 网络请求失败：{exc.__class__.__name__}") from exc
         except (ValueError, TypeError) as exc:
             raise ProxmoxDiscoveryError(f"Proxmox 返回数据无法解析：{exc}") from exc
 
@@ -102,6 +104,8 @@ class ProxmoxDiscoveryClient:
             raise ProxmoxDiscoveryError("无法连接 Proxmox，请检查 URL、网络或证书入口。") from exc
         except httpx.HTTPStatusError as exc:
             raise ProxmoxDiscoveryError(f"Proxmox 返回 HTTP {exc.response.status_code}。") from exc
+        except httpx.HTTPError as exc:
+            raise ProxmoxDiscoveryError(f"Proxmox 网络请求失败：{exc.__class__.__name__}") from exc
         except (ValueError, TypeError) as exc:
             raise ProxmoxDiscoveryError(f"Proxmox 返回数据无法解析：{exc}") from exc
 

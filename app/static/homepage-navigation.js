@@ -12,21 +12,41 @@
   };
   const data = document.getElementById("__NEXT_DATA__");
   if (!data) return;
-  let groups;
+  let rawLayout;
   try {
-    groups = JSON.parse(data.textContent).props.pageProps.initialSettings.layout;
+    rawLayout = JSON.parse(data.textContent).props.pageProps.initialSettings.layout;
   } catch { return; }
-  const icons = new Map();
-  const groupColumns = new Map();
-  for (const group of Object.values(groups || {})) {
-    if (group?.tab && Object.hasOwn(paths, group.tabIcon) && !icons.has(group.tab)) {
-      icons.set(group.tab, group.tabIcon);
+
+  const entries = [];
+  if (Array.isArray(rawLayout)) {
+    for (const item of rawLayout) {
+      if (item && typeof item === "object") {
+        for (const [name, cfg] of Object.entries(item)) {
+          entries.push([name, cfg]);
+          break;
+        }
+      }
+    }
+  } else if (rawLayout && typeof rawLayout === "object") {
+    for (const [name, cfg] of Object.entries(rawLayout)) {
+      entries.push([name, cfg]);
     }
   }
-  for (const [name, group] of Object.entries(groups || {})) {
-    if (group?.useGroupColumns !== true) continue;
-    const columns = group.style === "row" ? Number(group.columns) : 1;
-    if (Number.isInteger(columns) && columns >= 1 && columns <= 12) groupColumns.set(name, columns);
+
+  const icons = new Map();
+  const groupColumns = new Map();
+  for (const [name, group] of entries) {
+    if (group && typeof group === "object") {
+      if (group.tab && Object.hasOwn(paths, group.tabIcon) && !icons.has(group.tab)) {
+        icons.set(group.tab, group.tabIcon);
+      }
+      if (group.useGroupColumns === true) {
+        const columns = group.style === "row" ? Number(group.columns) : 1;
+        if (Number.isInteger(columns) && columns >= 1 && columns <= 12) {
+          groupColumns.set(name, columns);
+        }
+      }
+    }
   }
   if (!icons.size && !groupColumns.size) return;
 
@@ -34,23 +54,34 @@
   style.textContent = `
     #tabs button[role=tab][data-homepage-admin-icon]::before {display:none!important}
     #tabs .homepage-admin-tab-icon {display:inline-block;width:1.18em;height:1.18em;vertical-align:-.2em;flex:none;margin-inline-end:.35em}
-    #inner_wrapper[data-asp-view=library] #layout-groups ul[data-homepage-admin-columns] {
-      grid-template-columns:repeat(var(--homepage-admin-columns),minmax(0,1fr));
+    #layout-groups ul[data-homepage-admin-columns] {
+      grid-template-columns:repeat(var(--homepage-admin-columns),minmax(0,1fr))!important;
     }
     @media(max-width:1050px) {
-      #inner_wrapper[data-asp-view=library] #layout-groups ul[data-homepage-admin-columns] {
-        grid-template-columns:repeat(min(2,var(--homepage-admin-columns)),minmax(0,1fr));
+      #layout-groups ul[data-homepage-admin-columns] {
+        grid-template-columns:repeat(min(2,var(--homepage-admin-columns)),minmax(0,1fr))!important;
       }
     }
     @media(max-width:540px) {
-      #inner_wrapper[data-asp-view=library] #layout-groups ul[data-homepage-admin-columns] {grid-template-columns:minmax(0,1fr);}
+      #layout-groups ul[data-homepage-admin-columns] {grid-template-columns:minmax(0,1fr)!important;}
     }
   `;
   document.head.append(style);
   const namespace = "http://www.w3.org/2000/svg";
+
+  function findGroupList(group) {
+    for (const ul of group.querySelectorAll("ul")) {
+      if (ul.closest(".services-group, .bookmark-group") !== group) continue;
+      if (ul.classList.contains("services-list")) return ul;
+      if ([...ul.children].some(child => child.matches("li.bookmark"))) return ul;
+    }
+    return null;
+  }
+
   function applyLayout() {
     for (const button of document.querySelectorAll("#tabs button[role=tab]")) {
-      const type = icons.get(button.id.replace(/-tab$/, ""));
+      const tabKey = button.id.replace(/-tab$/, "");
+      const type = icons.get(tabKey) || icons.get(button.textContent.trim());
       if (!type || button.querySelector(".homepage-admin-tab-icon")) continue;
       const icon = document.createElementNS(namespace, "svg");
       icon.setAttribute("class", "homepage-admin-tab-icon");
@@ -70,21 +101,23 @@
     if (!groupColumns.size) return;
     for (const group of document.querySelectorAll("#layout-groups .services-group, #layout-groups .bookmark-group")) {
       const name = group.querySelector(".service-group-name,.bookmark-group-name")?.textContent.trim();
-      if (!groupColumns.has(name)) continue;
-      const list = [...group.querySelectorAll("ul.services-list, ul:has(>li.bookmark)")].find(item =>
-        item.closest(".services-group, .bookmark-group") === group);
+      if (!name || !groupColumns.has(name)) continue;
+      const list = findGroupList(group);
       if (!list) continue;
       list.dataset.homepageAdminColumns = "";
-      list.style.setProperty("--homepage-admin-columns", groupColumns.get(name));
+      list.style.setProperty("--homepage-admin-columns", String(groupColumns.get(name)));
     }
   }
+
   applyLayout();
-  new MutationObserver((records) => {
-    if (records.some(record => [...record.addedNodes].some(node =>
-      node.nodeType === 1 && (
-        node.matches("#tabs, #tabs button, #layout-groups, .services-group, .bookmark-group") ||
-        node.querySelector("#tabs, button[role=tab], .services-group, .bookmark-group")
-      )))) applyLayout();
-  }).observe(document.getElementById("__next") || document.body, {childList:true,subtree:true});
+  let scheduled = false;
+  new MutationObserver(() => {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => {
+      scheduled = false;
+      applyLayout();
+    });
+  }).observe(document.getElementById("__next") || document.body, { childList: true, subtree: true });
 })();
 /* Homepage Admin navigation icons: end */

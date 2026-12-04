@@ -132,7 +132,7 @@
     </div>
     <div class="empty-state widget-empty" data-widget-empty {% if values.widgets %}hidden{% endif %}>尚未添加 Widget。可以从 Widget 中心选择，或点击“添加 Widget”。</div>
     <datalist id="widget-type-options">{% for type_id, schema in widget_catalog.items() %}<option value="{{ type_id }}">{{ schema.label }}</option>{% endfor %}</datalist>
-    <script type="application/json" id="widget-catalog-data">{{ widget_catalog_json|safe }}</script>
+    <script type="application/json" id="widget-catalog-data">{{ widget_catalog|tojson }}</script>
 
     <template id="service-widget-template">
       <article class="service-widget-block" data-service-widget data-slot="__INDEX__">

@@ -226,13 +226,39 @@ class HomepageStore:
 
     def _atomic_write(self, path: Path, text: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
+        existing_mode: int | None = None
+        if path.exists():
+            try:
+                existing_mode = os.stat(path).st_mode & 0o777
+            except OSError:
+                existing_mode = None
         fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(text)
                 handle.flush()
                 os.fsync(handle.fileno())
+            # Preserve existing file mode or apply readable default (0644) for shared /config files,
+            # while keeping admin data files private (0600).
+            try:
+                is_config = path.resolve().parent == self.config_dir.resolve()
+            except OSError:
+                is_config = False
+            target_mode = existing_mode if existing_mode is not None else (0o644 if is_config else 0o600)
+            try:
+                os.chmod(temp_name, target_mode)
+            except OSError:
+                pass
             os.replace(temp_name, path)
+            if hasattr(os, "O_DIRECTORY"):
+                try:
+                    dir_fd = os.open(str(path.parent), os.O_RDONLY | os.O_DIRECTORY)
+                    try:
+                        os.fsync(dir_fd)
+                    finally:
+                        os.close(dir_fd)
+                except OSError:
+                    pass
         finally:
             if os.path.exists(temp_name):
                 os.unlink(temp_name)
@@ -248,7 +274,7 @@ class HomepageStore:
         return digest.hexdigest()
 
     def commit_edit(self, changes: dict[str, str], filenames: tuple[str, ...],
-                    revision: str, actor: str, action: str) -> None:
+                    revision: str, actor: str, action: str) -> str | None:
         """Check the editor's snapshot and restore prior files if a later write fails."""
         for filename, content in changes.items():
             self.validate_text(filename, content)
@@ -256,23 +282,44 @@ class HomepageStore:
             if revision != self.revision(filenames):
                 raise ConfigError("配置已被其他操作更新，请刷新后重新编辑。")
             originals = {name: self.read_text(name) if self.path(name).exists() else None for name in changes}
-            written = []
+            effective = {name: content for name, content in changes.items() if originals[name] != content}
+            if not effective:
+                return None
+            # Create a single unified auto-backup snapshot covering all modified existing files.
+            backup_id: str | None = None
+            existing_targets = [name for name in effective if originals[name] is not None]
+            if existing_targets:
+                backup_id = self._new_backup_id()
+                target_dir = self.backup_dir / backup_id
+                target_dir.mkdir(parents=True, exist_ok=True)
+                for name in existing_targets:
+                    shutil.copy2(self.path(name), target_dir / name)
+                self._write_backup_manifest(
+                    target_dir,
+                    kind="auto",
+                    actor=actor,
+                    action=action,
+                    files=existing_targets,
+                )
+            written: list[str] = []
             try:
-                for name, content in changes.items():
-                    if originals[name] == content:
-                        continue
-                    backup_id = self._create_backup(name, actor=actor, action=action)
+                for name, content in effective.items():
                     self._atomic_write(self.path(name), content)
                     written.append(name)
-                    self._audit(actor, action, name, backup_id)
             except Exception:
                 for name in reversed(written):
-                    if originals[name] is None:
-                        self.path(name).unlink(missing_ok=True)
-                    else:
-                        self._atomic_write(self.path(name), originals[name])
+                    try:
+                        if originals[name] is None:
+                            self.path(name).unlink(missing_ok=True)
+                        else:
+                            self._atomic_write(self.path(name), originals[name])
+                    except OSError:
+                        pass
                 raise
+            for name in written:
+                self._audit(actor, action, name, backup_id)
             self._prune_backups()
+            return backup_id
 
     def write_text(self, filename: str, text: str, actor: str, action: str) -> str | None:
         self.validate_text(filename, text)
@@ -282,6 +329,30 @@ class HomepageStore:
             self._audit(actor, action, filename, backup_id)
             self._prune_backups()
         return backup_id
+
+    def audit(self, actor: str, action: str, filename: str, backup_id: str | None = None) -> None:
+        with self.locked():
+            self._audit(actor, action, filename, backup_id)
+
+    def list_audit_log(self, limit: int = 200) -> list[dict[str, Any]]:
+        if not self.audit_path.exists():
+            return []
+        try:
+            lines = self.audit_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return []
+        rows: list[dict[str, Any]] = []
+        for line in reversed(lines[-max(1, min(limit, 1000)):]):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+                if isinstance(item, dict):
+                    rows.append(item)
+            except json.JSONDecodeError:
+                continue
+        return rows
 
     def _audit(self, actor: str, action: str, filename: str, backup_id: str | None) -> None:
         row = {
@@ -421,20 +492,64 @@ class HomepageStore:
         text = source.read_text(encoding="utf-8")
         self.write_text(filename, text, actor=actor, action=f"restore:{backup_id}")
 
+    def import_backup_zip(self, raw_bytes: bytes, actor: str, note: str = "") -> str:
+        """Import a Homepage Admin backup ZIP archive as a protected manual snapshot."""
+        if len(raw_bytes) > 10 * 1024 * 1024:
+            raise ConfigError("备份压缩包体积超过 10 MB 限制。")
+        try:
+            archive = zipfile.ZipFile(BytesIO(raw_bytes), "r")
+        except zipfile.BadZipFile as exc:
+            raise ConfigError("上传的文件不是有效的 ZIP 压缩包。") from exc
+        extracted: dict[str, str] = {}
+        with archive:
+            total_uncompressed = 0
+            for info in archive.infolist():
+                if info.is_dir():
+                    continue
+                basename = Path(info.filename).name
+                if basename != info.filename or basename not in ALLOWED_FILES:
+                    continue
+                total_uncompressed += info.file_size
+                if total_uncompressed > 10 * 1024 * 1024:
+                    raise ConfigError("压缩包解压后超过 10 MB 限制。")
+                content = archive.read(info).decode("utf-8")
+                self.validate_text(basename, content)
+                extracted[basename] = content
+        if not extracted:
+            raise ConfigError("ZIP 压缩包中未包含有效的 Homepage 配置文件（如 services.yaml、settings.yaml）。")
+        with self.locked():
+            backup_id = self._new_backup_id()
+            target_dir = self.backup_dir / backup_id
+            target_dir.mkdir(parents=True, exist_ok=True)
+            for name, content in extracted.items():
+                self._atomic_write(target_dir / name, content)
+            self._write_backup_manifest(
+                target_dir,
+                kind="manual",
+                actor=actor,
+                action="import backup zip",
+                files=sorted(extracted.keys()),
+                note=note or "通过 ZIP 导入的快照",
+                pinned=True,
+            )
+            self._audit(actor, f"import backup zip:{backup_id}", "backups", backup_id)
+            return backup_id
+
     def restore_all(self, backup_id: str, actor: str) -> str | None:
         source_dir = self._backup_path(backup_id)
-        if not source_dir.exists() or not source_dir.is_dir():
-            raise ConfigError("备份不存在或已经删除。")
-        payload: dict[str, str] = {}
-        for path in source_dir.iterdir():
-            if not path.is_file() or path.name not in ALLOWED_FILES:
-                continue
-            text = path.read_text(encoding="utf-8")
-            self.validate_text(path.name, text)
-            payload[path.name] = text
-        if not payload:
-            raise ConfigError("该备份中没有可恢复的配置文件。")
         with self.locked():
+            if not source_dir.exists() or not source_dir.is_dir():
+                raise ConfigError("备份不存在或已经删除。")
+            payload: dict[str, str] = {}
+            for path in source_dir.iterdir():
+                if not path.is_file() or path.name not in ALLOWED_FILES:
+                    continue
+                text = path.read_text(encoding="utf-8")
+                self.validate_text(path.name, text)
+                payload[path.name] = text
+            if not payload:
+                raise ConfigError("该备份中没有可恢复的配置文件。")
+            originals = {name: self.read_text(name) if self.path(name).exists() else None for name in payload}
             protection_id = self._new_backup_id()
             protection_dir = self.backup_dir / protection_id
             protection_dir.mkdir(parents=True, exist_ok=True)
@@ -457,19 +572,33 @@ class HomepageStore:
             else:
                 shutil.rmtree(protection_dir, ignore_errors=True)
                 protection_id = None
-            for filename, text in payload.items():
-                self._atomic_write(self.path(filename), text)
+            written: list[str] = []
+            try:
+                for filename, text in payload.items():
+                    self._atomic_write(self.path(filename), text)
+                    written.append(filename)
+            except Exception:
+                for filename in reversed(written):
+                    try:
+                        if originals[filename] is None:
+                            self.path(filename).unlink(missing_ok=True)
+                        else:
+                            self._atomic_write(self.path(filename), originals[filename])
+                    except OSError:
+                        pass
+                raise
+            for filename in written:
                 self._audit(actor, f"restore-all:{backup_id}", filename, protection_id)
         return protection_id
 
     def delete_backup(self, backup_id: str, actor: str) -> None:
         target = self._backup_path(backup_id)
-        if not target.exists() or not target.is_dir():
-            raise ConfigError("备份不存在或已经删除。")
-        manifest = self._read_backup_manifest(target)
-        if bool(manifest.get("pinned", False)):
-            raise ConfigError("该备份已保护，请先取消保护后再删除。")
         with self.locked():
+            if not target.exists() or not target.is_dir():
+                raise ConfigError("备份不存在或已经删除。")
+            manifest = self._read_backup_manifest(target)
+            if bool(manifest.get("pinned", False)):
+                raise ConfigError("该备份已保护，请先取消保护后再删除。")
             shutil.rmtree(target)
             self._audit(actor, f"delete backup:{backup_id}", "backups", None)
 
@@ -718,40 +847,42 @@ class HomepageStore:
         A legacy URL is retained only when it differs from docker.yaml, in which case it
         becomes an explicit Admin discovery override.
         """
-        prefs = self._read_preferences()
-        legacy = prefs.get("docker_discovery_hosts")
-        if not isinstance(legacy, list):
-            return False
-        existing = prefs.get("docker_host_metadata")
-        metadata = dict(existing) if isinstance(existing, dict) else {}
-        changed = False
-        for item in legacy:
-            if not isinstance(item, dict):
-                continue
-            server_name = str(item.get("homepage_server", "") or "").strip()
-            if not server_name:
-                continue
-            current = dict(metadata.get(server_name) or {})
-            name = str(item.get("name", "") or "").strip()
-            public_host = str(item.get("public_host", "") or "").strip()
-            legacy_url = str(item.get("url", "") or "").strip().rstrip("/")
-            yaml_url = self._docker_yaml_remote_url(server_name).rstrip("/")
-            if name and name != server_name:
-                current["display_name"] = name
-            if public_host:
-                current["public_host"] = public_host
-            if legacy_url and legacy_url != yaml_url:
-                current["discovery_override"] = legacy_url
-            elif current.get("discovery_override") == legacy_url:
-                current.pop("discovery_override", None)
-            current = {k: v for k, v in current.items() if v}
-            if current:
-                metadata[server_name] = current
-            changed = True
-        if not changed:
+        quick_prefs = self._read_preferences()
+        if not isinstance(quick_prefs.get("docker_discovery_hosts"), list):
             return False
         with self.locked():
             prefs = self._read_preferences()
+            legacy = prefs.get("docker_discovery_hosts")
+            if not isinstance(legacy, list):
+                return False
+            existing = prefs.get("docker_host_metadata")
+            metadata = dict(existing) if isinstance(existing, dict) else {}
+            changed = False
+            for item in legacy:
+                if not isinstance(item, dict):
+                    continue
+                server_name = str(item.get("homepage_server", "") or "").strip()
+                if not server_name:
+                    continue
+                current = dict(metadata.get(server_name) or {})
+                name = str(item.get("name", "") or "").strip()
+                public_host = str(item.get("public_host", "") or "").strip()
+                legacy_url = str(item.get("url", "") or "").strip().rstrip("/")
+                yaml_url = self._docker_yaml_remote_url(server_name).rstrip("/")
+                if name and name != server_name:
+                    current["display_name"] = name
+                if public_host:
+                    current["public_host"] = public_host
+                if legacy_url and legacy_url != yaml_url:
+                    current["discovery_override"] = legacy_url
+                elif current.get("discovery_override") == legacy_url:
+                    current.pop("discovery_override", None)
+                current = {k: v for k, v in current.items() if v}
+                if current:
+                    metadata[server_name] = current
+                changed = True
+            if not changed:
+                return False
             prefs.pop("docker_discovery_hosts", None)
             if metadata:
                 prefs["docker_host_metadata"] = metadata

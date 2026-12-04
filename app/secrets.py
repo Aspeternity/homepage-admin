@@ -6,6 +6,7 @@ import hmac
 import re
 from typing import Any
 
+from .auth_store import auth_store
 from .settings import settings
 
 SECRET_PREFIX = "__HOMEPAGE_ADMIN_SECRET_"
@@ -27,18 +28,29 @@ _EXACT_SECRET_KEYS = {
     "clientsecret",
     "authorization",
 }
-_SECRET_PATTERN = re.compile(r"(?:^|[_-])(password|passwd|secret|token|api[_-]?key)(?:$|[_-])", re.I)
+_SECRET_PATTERN = re.compile(r"(?:^|[_-])(password|passwd|secret|token|api[_-]?key|private[_-]?key|session[_-]?cookie)(?:$|[_-])", re.I)
+_CAMEL_SECRET_SUFFIX = re.compile(r"(?:Password|Passwd|Secret|Token|ApiKey|APIKey|PrivateKey|AccessKey|SessionCookie)$")
 _SECRET_CONTAINER_KEYS = {"providers"}
 
 
 def is_secret_key(key: Any) -> bool:
-    text = str(key).strip().lower()
-    return text in _EXACT_SECRET_KEYS or bool(_SECRET_PATTERN.search(text))
+    raw = str(key).strip()
+    text = raw.lower()
+    return (
+        text in _EXACT_SECRET_KEYS
+        or bool(_SECRET_PATTERN.search(text))
+        or bool(_CAMEL_SECRET_SUFFIX.search(raw))
+    )
+
+
+def _secret_hmac_key() -> bytes:
+    key = settings.session_secret or auth_store.session_secret()
+    return key.encode("utf-8")
 
 
 def _placeholder(value: Any) -> str:
     digest = hmac.new(
-        settings.session_secret.encode("utf-8"),
+        _secret_hmac_key(),
         repr(value).encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()[:16]
