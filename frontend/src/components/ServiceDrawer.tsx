@@ -25,6 +25,7 @@ import type {
 import { SlideOver } from '@/components/SlideOver';
 import { IconPicker } from '@/components/IconPicker';
 import { DiffModal } from '@/components/DiffModal';
+import { Switch } from '@/components/Switch';
 
 export interface ServicePrefill {
   name?: string;
@@ -88,11 +89,65 @@ export function ServiceDrawer({
   const [pickerQuery, setPickerQuery] = useState('');
   const [testResults, setTestResults] = useState<Record<number, TestState>>({});
   const [saving, setSaving] = useState(false);
+  const [dockerContainers, setDockerContainers] = useState<{ name: string; state: string }[]>([]);
+  const [loadingDocker, setLoadingDocker] = useState(false);
+  const [proxmoxResources, setProxmoxResources] = useState<
+    { vmid: number; name: string; type: string; node: string; status: string }[]
+  >([]);
+  const [loadingProxmox, setLoadingProxmox] = useState(false);
   const [diffModal, setDiffModal] = useState<{ open: boolean; diff: string; changed: boolean }>({
     open: false,
     diff: '',
     changed: false,
   });
+
+  // Live cascading Docker containers loader
+  useEffect(() => {
+    if (!open || !server.trim() || !studio.docker_servers.includes(server.trim())) {
+      setDockerContainers([]);
+      return;
+    }
+    const controller = new AbortController();
+    setLoadingDocker(true);
+    apiFetch<any>(`/docker/containers?server=${encodeURIComponent(server.trim())}`, {
+      signal: controller.signal,
+    })
+      .then((res) => {
+        setDockerContainers(
+          (res.containers || []).map((c: any) => ({ name: String(c.name), state: String(c.state) }))
+        );
+      })
+      .catch(() => setDockerContainers([]))
+      .finally(() => setLoadingDocker(false));
+    return () => controller.abort();
+  }, [open, server, studio.docker_servers]);
+
+  // Live cascading Proxmox VM/LXC loader
+  useEffect(() => {
+    if (!open || !proxmoxNode.trim() || !studio.proxmox_nodes.includes(proxmoxNode.trim())) {
+      setProxmoxResources([]);
+      return;
+    }
+    const controller = new AbortController();
+    setLoadingProxmox(true);
+    apiFetch<any>(`/proxmox/resources?node=${encodeURIComponent(proxmoxNode.trim())}`, {
+      signal: controller.signal,
+    })
+      .then((res) => {
+        setProxmoxResources(
+          (res.resources || []).map((r: any) => ({
+            vmid: Number(r.vmid),
+            name: String(r.name),
+            type: String(r.type || 'qemu'),
+            node: String(r.node),
+            status: String(r.status),
+          }))
+        );
+      })
+      .catch(() => setProxmoxResources([]))
+      .finally(() => setLoadingProxmox(false));
+    return () => controller.abort();
+  }, [open, proxmoxNode, studio.proxmox_nodes]);
 
   useEffect(() => {
     if (!open) return;
@@ -446,7 +501,17 @@ export function ServiceDrawer({
                 {widgets.map((w, idx) => {
                   const schema = catalog[w.type];
                   const testState = testResults[idx];
-                  const allowedFields = schema?.allowed_fields || [];
+                  // Variant-aware allowed_fields (supports field_variants like fileflows / beszel)
+                  let allowedFields = schema?.default_allowed_fields || schema?.allowed_fields || [];
+                  if (schema?.field_variants && typeof schema.field_variants === 'object') {
+                    for (const [variantKey, variantMap] of Object.entries(schema.field_variants)) {
+                      const chosen = String(w.fields?.[variantKey] ?? '').trim();
+                      if (chosen && variantMap && typeof variantMap === 'object' && Array.isArray((variantMap as any)[chosen])) {
+                        allowedFields = (variantMap as any)[chosen];
+                        break;
+                      }
+                    }
+                  }
                   const clearSet = new Set(w.clear_secrets || []);
 
                   return (
@@ -544,22 +609,20 @@ export function ServiceDrawer({
 
                             if (field.kind === 'bool') {
                               return (
-                                <label
+                                <div
                                   key={field.name}
-                                  className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-line bg-surface cursor-pointer"
+                                  className="px-3 py-2 rounded-lg border border-line bg-surface self-start"
                                 >
-                                  <input
-                                    type="checkbox"
-                                    className="accent-accent w-4 h-4"
+                                  <Switch
                                     checked={Boolean(val)}
-                                    onChange={(e) =>
+                                    label={field.label}
+                                    onChange={(next) =>
                                       updateWidget(idx, {
-                                        fields: { ...w.fields, [field.name]: e.target.checked },
+                                        fields: { ...w.fields, [field.name]: next },
                                       })
                                     }
                                   />
-                                  <span className="text-xs text-ink">{field.label}</span>
-                                </label>
+                                </div>
                               );
                             }
 
@@ -751,66 +814,148 @@ export function ServiceDrawer({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-muted">Docker Server</span>
-                <input
-                  className="input"
-                  list="studio-docker-servers"
-                  value={server}
-                  onChange={(e) => setServer(e.target.value)}
-                  placeholder="留空不绑定 Docker"
-                />
-                <datalist id="studio-docker-servers">
-                  {studio.docker_servers.map((s) => (
-                    <option key={s} value={s} />
-                  ))}
-                </datalist>
+                <span className="text-xs font-medium text-muted">Docker 主机 (server)</span>
+                {studio.docker_servers.length > 0 ? (
+                  <select
+                    className="select"
+                    value={server}
+                    onChange={(e) => {
+                      setServer(e.target.value);
+                      if (!e.target.value) setContainer('');
+                    }}
+                  >
+                    <option value="">不绑定 Docker</option>
+                    {studio.docker_servers.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                    {server && !studio.docker_servers.includes(server) && (
+                      <option value={server}>{server}（自定义）</option>
+                    )}
+                  </select>
+                ) : (
+                  <input
+                    className="input"
+                    value={server}
+                    onChange={(e) => setServer(e.target.value)}
+                    placeholder="先在 Docker 页面添加主机，或手填 server 名"
+                  />
+                )}
               </label>
               <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-muted">Docker 容器名</span>
-                <input
-                  className="input"
-                  value={container}
-                  onChange={(e) => setContainer(e.target.value)}
-                  placeholder="jellyfin"
-                />
+                <span className="text-xs font-medium text-muted">
+                  Docker 容器名 {loadingDocker && <span className="text-accent">（读取中…）</span>}
+                </span>
+                {dockerContainers.length > 0 ? (
+                  <select
+                    className="select"
+                    value={container}
+                    onChange={(e) => setContainer(e.target.value)}
+                  >
+                    <option value="">选择容器…</option>
+                    {dockerContainers.map((c) => (
+                      <option key={c.name} value={c.name}>
+                        {c.name} ({c.state})
+                      </option>
+                    ))}
+                    {container && !dockerContainers.some((c) => c.name === container) && (
+                      <option value={container}>{container}（当前配置）</option>
+                    )}
+                  </select>
+                ) : (
+                  <input
+                    className="input"
+                    value={container}
+                    onChange={(e) => setContainer(e.target.value)}
+                    placeholder={server ? '输入容器名' : '请先选择 Docker 主机'}
+                  />
+                )}
               </label>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="block space-y-1.5">
                 <span className="text-xs font-medium text-muted">Proxmox 节点</span>
-                <input
-                  className="input"
-                  list="studio-proxmox-nodes"
-                  value={proxmoxNode}
-                  onChange={(e) => setProxmoxNode(e.target.value)}
-                  placeholder="留空不绑定 PVE"
-                />
-                <datalist id="studio-proxmox-nodes">
-                  {studio.proxmox_nodes.map((n) => (
-                    <option key={n} value={n} />
-                  ))}
-                </datalist>
+                {studio.proxmox_nodes.length > 0 ? (
+                  <select
+                    className="select"
+                    value={proxmoxNode}
+                    onChange={(e) => {
+                      setProxmoxNode(e.target.value);
+                      if (!e.target.value) setProxmoxVMID('');
+                    }}
+                  >
+                    <option value="">不绑定 PVE</option>
+                    {studio.proxmox_nodes.map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                    {proxmoxNode && !studio.proxmox_nodes.includes(proxmoxNode) && (
+                      <option value={proxmoxNode}>{proxmoxNode}（自定义）</option>
+                    )}
+                  </select>
+                ) : (
+                  <input
+                    className="input"
+                    value={proxmoxNode}
+                    onChange={(e) => setProxmoxNode(e.target.value)}
+                    placeholder="留空不绑定 PVE"
+                  />
+                )}
               </label>
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-muted">VMID</span>
-                <input
-                  className="input"
-                  value={proxmoxVMID}
-                  onChange={(e) => setProxmoxVMID(e.target.value)}
-                  placeholder="101"
-                />
-              </label>
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-muted">类型</span>
-                <select
-                  className="select"
-                  value={proxmoxType}
-                  onChange={(e) => setProxmoxType(e.target.value)}
-                >
-                  <option value="qemu">QEMU (VM)</option>
-                  <option value="lxc">LXC</option>
-                </select>
+              <label className="block space-y-1.5 sm:col-span-2">
+                <span className="text-xs font-medium text-muted">
+                  VM / LXC {loadingProxmox && <span className="text-accent">（读取中…）</span>}
+                </span>
+                {proxmoxResources.length > 0 ? (
+                  <select
+                    className="select"
+                    value={proxmoxVMID ? `${proxmoxType}:${proxmoxVMID}` : ''}
+                    onChange={(e) => {
+                      if (!e.target.value) {
+                        setProxmoxVMID('');
+                        return;
+                      }
+                      const [t, id] = e.target.value.split(':');
+                      setProxmoxType(t || 'qemu');
+                      setProxmoxVMID(id || '');
+                    }}
+                  >
+                    <option value="">选择 VM / LXC…</option>
+                    {proxmoxResources.map((r) => (
+                      <option key={`${r.type}:${r.vmid}`} value={`${r.type}:${r.vmid}`}>
+                        [{r.type.toUpperCase()} {r.vmid}] {r.name} ({r.status})
+                      </option>
+                    ))}
+                    {proxmoxVMID &&
+                      !proxmoxResources.some(
+                        (r) => String(r.vmid) === proxmoxVMID && r.type === (proxmoxType || 'qemu')
+                      ) && (
+                        <option value={`${proxmoxType || 'qemu'}:${proxmoxVMID}`}>
+                          {(proxmoxType || 'qemu').toUpperCase()} {proxmoxVMID}（当前配置）
+                        </option>
+                      )}
+                  </select>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      className="input"
+                      value={proxmoxVMID}
+                      onChange={(e) => setProxmoxVMID(e.target.value)}
+                      placeholder="VMID (如 101)"
+                    />
+                    <select
+                      className="select"
+                      value={proxmoxType}
+                      onChange={(e) => setProxmoxType(e.target.value)}
+                    >
+                      <option value="qemu">QEMU (VM)</option>
+                      <option value="lxc">LXC</option>
+                    </select>
+                  </div>
+                )}
               </label>
             </div>
 

@@ -33,7 +33,7 @@ export function ConfirmDialog({
   return (
     <div className="fixed inset-0 z-[75] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title}>
       <div
-        className="fixed inset-0 bg-black/55 backdrop-blur-[1px]"
+        className="fixed inset-0 bg-black/55 backdrop-blur-xs anim-fade"
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) {
             setTyped('');
@@ -41,7 +41,7 @@ export function ConfirmDialog({
           }
         }}
       />
-      <div className="relative z-10 w-full max-w-md card shadow-2xl p-5 space-y-4">
+      <div className="relative z-10 w-full max-w-md glass-panel rounded-2xl p-5 space-y-4 anim-scale">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             {danger && (

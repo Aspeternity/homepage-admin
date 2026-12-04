@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Eye, KeyRound, LogOut, Save, Shield } from 'lucide-react';
+import { Eye, KeyRound, LogOut, Monitor, Moon, Save, Shield, Sun } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import { useAuth } from '@/context/AuthContext';
 import { DiffModal } from '@/components/DiffModal';
+import { Switch } from '@/components/Switch';
+import { ColorSwatchPicker } from '@/components/ColorSwatchPicker';
 
 type SectionKey = 'basic' | 'appearance' | 'behavior' | 'quicklaunch' | 'providers' | 'kubernetes' | 'account';
 
@@ -284,31 +286,87 @@ export function SettingsPage() {
 
       {section === 'appearance' && (
         <div className="space-y-4">
-          <section className="card p-5 space-y-4">
-            <h2 className="text-sm font-semibold text-ink">主题、配色与卡片风格</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-muted">固定主题</span>
-                <select className="select" value={values.theme} onChange={(e) => setVal('theme', e.target.value)}>
-                  <option value="">允许 Homepage 页面切换</option>
-                  <option value="light">浅色 (light)</option>
-                  <option value="dark">深色 (dark)</option>
-                </select>
-              </label>
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-muted">Tailwind 配色</span>
-                <select className="select" value={values.color} onChange={(e) => setVal('color', e.target.value)}>
-                  <option value="">默认</option>
-                  {opts.colors.map((c: string) => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </label>
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-muted">页头样式</span>
-                <select className="select" value={values.headerStyle} onChange={(e) => setVal('headerStyle', e.target.value)}>
-                  <option value="">默认 (underlined)</option>
-                  {opts.header_styles.map((h: string) => <option key={h} value={h}>{h}</option>)}
-                </select>
-              </label>
+          <section className="card p-5 space-y-5">
+            <div>
+              <h2 className="text-sm font-semibold text-ink">Homepage 主题与配色</h2>
+              <p className="text-xs text-muted mt-0.5">可视化选择固定深浅主题与 Tailwind 主题色板</p>
+            </div>
+
+            {/* Visual Theme Cards */}
+            <div className="space-y-2">
+              <span className="text-xs font-medium text-muted">固定主题模式</span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {(
+                  [
+                    ['', '跟随用户切换', '允许首页访客自由切换明暗', Monitor, 'from-slate-200 via-white to-slate-900'],
+                    ['light', '浅色模式 (light)', '固定高亮浅色仪表盘', Sun, 'from-slate-50 to-slate-200'],
+                    ['dark', '深色模式 (dark)', '固定沉浸暗色仪表盘', Moon, 'from-slate-900 to-indigo-950'],
+                  ] as const
+                ).map(([val, title, desc, Icon, grad]) => {
+                  const active = values.theme === val;
+                  return (
+                    <button
+                      key={val || 'auto'}
+                      type="button"
+                      onClick={() => setVal('theme', val)}
+                      className={`p-3 rounded-xl border text-left transition-all ${
+                        active
+                          ? 'border-accent bg-accent-soft/50 ring-2 ring-accent/20'
+                          : 'border-line bg-surface-2/40 hover:border-line-strong'
+                      }`}
+                    >
+                      <div className={`h-11 rounded-lg bg-gradient-to-br ${grad} border border-black/10 dark:border-white/10 mb-2.5 p-2 flex items-end justify-between`}>
+                        <span className="w-8 h-2 rounded-full bg-indigo-500/70" />
+                        <Icon className={`w-3.5 h-3.5 ${val === 'light' ? 'text-slate-700' : 'text-white/80'}`} />
+                      </div>
+                      <div className="text-xs font-semibold text-ink">{title}</div>
+                      <div className="text-[11px] text-muted mt-0.5">{desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Color Swatch Picker */}
+            <div className="space-y-2">
+              <span className="text-xs font-medium text-muted">
+                Homepage Tailwind 配色 {values.color && <code className="ml-1 text-accent">{values.color}</code>}
+              </span>
+              <ColorSwatchPicker colors={opts.colors} value={values.color} onChange={(c) => setVal('color', c)} />
+            </div>
+
+            {/* Visual Header Style Picker */}
+            <div className="space-y-2">
+              <span className="text-xs font-medium text-muted">页头样式 (headerStyle)</span>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                {[
+                  ['', '默认', 'underlined'],
+                  ['underlined', '下划线', 'underlined'],
+                  ['boxed', '卡片盒装', 'boxed'],
+                  ['clean', '极简无框', 'clean'],
+                  ['boxedWidgets', '仅组件盒装', 'boxedWidgets'],
+                ].map(([val, title, code]) => {
+                  const active = values.headerStyle === val;
+                  return (
+                    <button
+                      key={val || 'default'}
+                      type="button"
+                      onClick={() => setVal('headerStyle', val)}
+                      className={`p-2.5 rounded-xl border text-left transition-all ${
+                        active
+                          ? 'border-accent bg-accent-soft/50 ring-2 ring-accent/20'
+                          : 'border-line bg-surface-2/40 hover:border-line-strong'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-ink">{title}</div>
+                      <div className="text-[10.5px] text-subtle font-mono mt-0.5">{code}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-line">
               <label className="block space-y-1.5">
                 <span className="text-xs font-medium text-muted">前缀图标样式</span>
                 <select className="select" value={values.iconStyle} onChange={(e) => setVal('iconStyle', e.target.value)}>
@@ -446,18 +504,9 @@ export function SettingsPage() {
                 ['disableIndexing', '禁止搜索引擎索引', '输出 noindex / nofollow'],
               ] as const
             ).map(([k, title, desc]) => (
-              <label key={k} className="flex items-start gap-2.5 p-3 rounded-lg border border-line bg-surface-2/30 cursor-pointer hover:border-line-strong">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 accent-accent w-4 h-4 shrink-0"
-                  checked={Boolean(values[k])}
-                  onChange={(e) => setVal(k, e.target.checked)}
-                />
-                <span>
-                  <span className="block text-xs font-medium text-ink">{title}</span>
-                  <span className="block text-[11px] text-muted">{desc}</span>
-                </span>
-              </label>
+              <div key={k} className="p-3 rounded-xl border border-line bg-surface-2/35 hover:border-line-strong transition-colors">
+                <Switch checked={Boolean(values[k])} label={title} description={desc} onChange={(next) => setVal(k, next)} />
+              </div>
             ))}
           </div>
         </section>
@@ -470,15 +519,11 @@ export function SettingsPage() {
               <h2 className="text-sm font-semibold text-ink">快速启动 Quick Launch</h2>
               <p className="text-xs text-muted mt-0.5">在首页直接键入字符以搜索服务、联网搜索或打开 URL</p>
             </div>
-            <label className="flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
-              <input
-                type="checkbox"
-                className="accent-accent w-4 h-4"
-                checked={Boolean(values.quicklaunch.disabled)}
-                onChange={(e) => setQl('disabled', e.target.checked)}
-              />
-              关闭 Quick Launch
-            </label>
+            <Switch
+              checked={Boolean(values.quicklaunch.disabled)}
+              label="关闭 Quick Launch"
+              onChange={(next) => setQl('disabled', next)}
+            />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block space-y-1.5">
@@ -525,15 +570,9 @@ export function SettingsPage() {
                 ['hideVisitURL', '隐藏直接访问 URL'],
               ] as const
             ).map(([k, label]) => (
-              <label key={k} className="flex items-center gap-2 p-2.5 rounded-lg border border-line text-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="accent-accent w-4 h-4"
-                  checked={Boolean(values.quicklaunch[k])}
-                  onChange={(e) => setQl(k, e.target.checked)}
-                />
-                {label}
-              </label>
+              <div key={k} className="p-3 rounded-xl border border-line bg-surface-2/35">
+                <Switch checked={Boolean(values.quicklaunch[k])} label={label} onChange={(next) => setQl(k, next)} />
+              </div>
             ))}
           </div>
         </section>
@@ -632,15 +671,9 @@ export function SettingsPage() {
                   ['gateway', '启用 Gateway API'],
                 ] as const
               ).map(([k, label]) => (
-                <label key={k} className="flex items-center gap-2 p-2.5 rounded-lg border border-line text-xs cursor-pointer">
-                  <input
-                    type="checkbox"
-                    className="accent-accent w-4 h-4"
-                    checked={Boolean(kube[k])}
-                    onChange={(e) => setKube({ ...kube, [k]: e.target.checked })}
-                  />
-                  {label}
-                </label>
+                <div key={k} className="p-3 rounded-xl border border-line bg-surface-2/35">
+                  <Switch checked={Boolean(kube[k])} label={label} onChange={(next) => setKube({ ...kube, [k]: next })} />
+                </div>
               ))}
             </div>
           )}

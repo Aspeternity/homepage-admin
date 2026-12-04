@@ -40,12 +40,12 @@ export function DiffModal({
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title}>
       <div
-        className="fixed inset-0 bg-black/55 backdrop-blur-[1px]"
+        className="fixed inset-0 bg-black/55 backdrop-blur-xs anim-fade"
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
       />
-      <div className="relative z-10 w-full max-w-3xl max-h-[85vh] card shadow-2xl flex flex-col overflow-hidden">
+      <div className="relative z-10 w-full max-w-3xl max-h-[85vh] glass-panel rounded-2xl flex flex-col overflow-hidden anim-scale">
         <header className="px-5 py-3.5 border-b border-line flex items-start justify-between gap-3">
           <div>
             <h3 className="text-base font-semibold text-ink">{title}</h3>

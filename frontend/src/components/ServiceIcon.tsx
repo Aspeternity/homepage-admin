@@ -24,7 +24,7 @@ export function ServiceIcon({ icon, name, abbr, kind = 'services', size = 'md' }
   if (url && !failed) {
     return (
       <span
-        className={`${sizeClass} rounded-lg bg-slate-200/80 dark:bg-surface-2 border border-line flex items-center justify-center shrink-0 overflow-hidden p-1`}
+        className={`${sizeClass} rounded-xl bg-slate-200/80 dark:bg-slate-700/60 border border-line flex items-center justify-center shrink-0 overflow-hidden p-1.5 shadow-xs`}
       >
         <img
           src={url}

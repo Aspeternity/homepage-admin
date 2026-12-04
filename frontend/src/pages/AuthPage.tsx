@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, LayoutGrid, Lock, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, LayoutGrid, Lock, ShieldCheck, Sparkles } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import type { AuthState } from '@/types';
@@ -55,34 +55,46 @@ export function AuthPage({ mode }: { mode: 'login' | 'setup' }) {
   };
 
   return (
-    <div className="min-h-screen bg-canvas flex items-center justify-center p-4">
-      <div className="w-full max-w-sm card p-6 sm:p-7 shadow-xl space-y-6">
-        <div className="space-y-2">
-          <div className="flex items-center gap-2.5">
-            <span className="w-9 h-9 rounded-xl bg-accent text-white grid place-items-center shadow-sm">
-              <LayoutGrid className="w-5 h-5" />
-            </span>
-            <div>
-              <div className="text-base font-semibold tracking-tight text-ink">
-                Homepage <span className="text-muted font-normal">Admin</span>
+    <div className="min-h-screen relative flex items-center justify-center p-4 overflow-hidden">
+      {/* Subtle decorative ambient glow */}
+      <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[560px] h-[280px] rounded-full bg-indigo-500/15 blur-[110px]" />
+
+      <div className="relative z-10 w-full max-w-[400px] card p-7 sm:p-8 space-y-6 anim-scale">
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-violet-600 text-white grid place-items-center shadow-[0_6px_18px_-3px_rgba(99,102,241,0.6),inset_0_1px_0_rgba(255,255,255,0.3)]">
+                <LayoutGrid className="w-5 h-5" />
+              </span>
+              <div>
+                <div className="text-[15.5px] font-semibold tracking-tight text-ink">
+                  Homepage <span className="text-muted font-normal">Admin</span>
+                </div>
+                <div className="text-[11px] text-subtle">Studio v{auth?.version || '0.6.0'}</div>
               </div>
-              <div className="text-[11px] text-subtle">v{auth?.version || '0.6.0'}</div>
             </div>
+            <span className="badge badge-accent">
+              <Sparkles className="w-3 h-3" />
+              控制台
+            </span>
           </div>
-          <h1 className="text-xl font-semibold text-ink pt-2">
-            {mode === 'setup' ? '创建管理员账号' : '登录控制台'}
-          </h1>
-          <p className="text-xs text-muted leading-relaxed">
-            {mode === 'setup'
-              ? '首次运行请设置管理员凭据，账号与 Session 密钥将加密持久化至 /data/auth.json。'
-              : '使用管理员账号登录以可视化管理 Homepage 配置。'}
-          </p>
+
+          <div className="pt-1">
+            <h1 className="text-xl font-semibold tracking-tight text-ink">
+              {mode === 'setup' ? '创建管理员账号' : '欢迎回来'}
+            </h1>
+            <p className="text-xs text-muted mt-1 leading-relaxed">
+              {mode === 'setup'
+                ? '首次运行请设置管理员凭据，账号与 Session 密钥将安全加密保存在 /data/auth.json。'
+                : '登录以管理你的 Homepage 服务画布、Widget 与配置备份。'}
+            </p>
+          </div>
         </div>
 
         {error && (
           <div
             role="alert"
-            className="text-xs px-3 py-2.5 rounded-lg bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/25"
+            className="text-xs px-3.5 py-2.5 rounded-xl bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/25"
           >
             {error}
           </div>
@@ -92,7 +104,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'setup' }) {
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-muted">管理员用户名</span>
             <input
-              className="input"
+              className="input h-10"
               required
               minLength={mode === 'setup' ? 3 : 1}
               maxLength={64}
@@ -107,7 +119,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'setup' }) {
             <span className="text-xs font-medium text-muted">密码</span>
             <div className="relative">
               <input
-                className="input pr-9"
+                className="input h-10 pr-10"
                 type={showPwd ? 'text' : 'password'}
                 required
                 minLength={mode === 'setup' ? 10 : 1}
@@ -121,7 +133,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'setup' }) {
               <button
                 type="button"
                 onClick={() => setShowPwd((v) => !v)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-ink"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-muted hover:text-ink"
                 aria-label={showPwd ? '隐藏密码' : '显示密码'}
               >
                 {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -138,7 +150,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'setup' }) {
                   {[1, 2, 3, 4].map((lvl) => (
                     <span
                       key={lvl}
-                      className={`h-1 rounded-full ${
+                      className={`h-1 rounded-full transition-colors ${
                         password.length < 10
                           ? lvl === 1
                             ? 'bg-danger'
@@ -167,7 +179,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'setup' }) {
             <label className="block space-y-1.5">
               <span className="text-xs font-medium text-muted">确认密码</span>
               <input
-                className="input"
+                className="input h-10"
                 type={showPwd ? 'text' : 'password'}
                 required
                 minLength={10}
@@ -180,7 +192,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'setup' }) {
             </label>
           )}
 
-          <button type="submit" className="btn btn-primary w-full h-9" disabled={submitting}>
+          <button type="submit" className="btn btn-primary w-full h-10 text-sm" disabled={submitting}>
             {mode === 'setup' ? (
               <ShieldCheck className="w-4 h-4" />
             ) : (
@@ -191,8 +203,8 @@ export function AuthPage({ mode }: { mode: 'login' | 'setup' }) {
                 ? '正在初始化…'
                 : '登录中…'
               : mode === 'setup'
-                ? '创建账号并进入'
-                : '登录'}
+                ? '创建管理员并进入'
+                : '登录控制台'}
           </button>
         </form>
       </div>

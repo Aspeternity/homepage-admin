@@ -30,7 +30,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     (toast: Omit<ToastItem, 'id'>) => {
       const id = seq++;
       setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
-      const duration = toast.undoBackupId ? 8000 : toast.kind === 'error' ? 6000 : 3800;
+      const duration = toast.undoBackupId ? 8500 : toast.kind === 'error' ? 6000 : 3800;
       window.setTimeout(() => dismiss(id), duration);
     },
     [dismiss]
@@ -64,12 +64,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         {toasts.map((item) => (
           <div
             key={item.id}
-            className="pointer-events-auto card shadow-lg px-3.5 py-2.5 flex items-center gap-2.5 text-sm border-line-strong"
+            className="pointer-events-auto glass-panel rounded-xl px-3.5 py-2.5 flex items-center gap-2.5 text-sm anim-toast"
           >
             {item.kind === 'success' && <CheckCircle2 className="w-4 h-4 text-ok shrink-0" />}
             {item.kind === 'error' && <AlertCircle className="w-4 h-4 text-danger shrink-0" />}
             {item.kind === 'info' && <Info className="w-4 h-4 text-accent shrink-0" />}
-            <span className="flex-1 text-ink leading-snug">{item.message}</span>
+            <span className="flex-1 text-ink text-[13px] leading-snug">{item.message}</span>
             {item.undoBackupId && (
               <button
                 type="button"
@@ -84,7 +84,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => dismiss(item.id)}
-              className="p-1 rounded text-muted hover:text-ink hover:bg-surface-2"
+              className="p-1 rounded-md text-muted hover:text-ink hover:bg-surface-2"
               aria-label="关闭通知"
             >
               <X className="w-3.5 h-3.5" />

@@ -2,11 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   DndContext,
+  DragOverlay,
   PointerSensor,
   closestCenter,
+  useDroppable,
   useSensor,
   useSensors,
   type DragEndEvent,
+  type DragStartEvent,
 } from '@dnd-kit/core';
 import {
   SortableContext,
@@ -26,18 +29,22 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  Clock,
   Copy,
+  Cpu,
   ExternalLink,
   FolderPlus,
   GripVertical,
   Layers,
   LayoutGrid,
   List,
+  PanelTop,
   Pencil,
   Plus,
   Search,
   Server,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Trash2,
   X,
@@ -46,12 +53,14 @@ import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import type {
   BookmarkItem,
+  InfoWidgetItem,
   ServiceItem,
   ServiceWidgetSchema,
   StudioGroup,
   StudioState,
 } from '@/types';
 import { ServiceIcon } from '@/components/ServiceIcon';
+import { SegmentedControl } from '@/components/SegmentedControl';
 import { GroupDrawer } from '@/components/GroupDrawer';
 import { ServiceDrawer, type ServicePrefill } from '@/components/ServiceDrawer';
 import { BookmarkDrawer } from '@/components/BookmarkDrawer';
@@ -67,10 +76,136 @@ function displayHost(href: string): string {
   }
 }
 
+function previewFieldsForWidget(
+  widget: ServiceItem['widgets'][number],
+  catalog: Record<string, ServiceWidgetSchema>
+): string[] {
+  if (widget.selected_fields && widget.selected_fields.length > 0) {
+    return widget.selected_fields.slice(0, 4);
+  }
+  const schema = catalog[widget.type];
+  const defaults = schema?.default_allowed_fields || schema?.allowed_fields || [];
+  if (defaults.length > 0) return defaults.slice(0, 3);
+  return ['status', 'metrics'];
+}
+
+interface CardVisualProps {
+  group: StudioGroup;
+  item: ServiceItem | BookmarkItem;
+  catalog: Record<string, ServiceWidgetSchema>;
+  isOverlay?: boolean;
+}
+
+function CardVisualBody({ group, item, catalog, isOverlay = false }: CardVisualProps) {
+  const isService = group.kind === 'services';
+  const svc = isService ? (item as ServiceItem) : null;
+  const bmk = !isService ? (item as BookmarkItem) : null;
+  const hasHealth = Boolean(
+    svc && ((svc.server && svc.container) || (svc.proxmoxNode && svc.proxmoxVMID) || svc.siteMonitor || svc.ping)
+  );
+
+  return (
+    <div className={`space-y-2.5 ${isOverlay ? 'pointer-events-none' : ''}`}>
+      <div className="flex items-start gap-3">
+        <ServiceIcon
+          icon={item.icon}
+          name={item.name}
+          abbr={bmk?.abbr}
+          kind={group.kind === 'bookmarks' ? 'bookmarks' : 'services'}
+          size="md"
+        />
+        <div className="min-w-0 flex-1 pt-0.5">
+          <div className="flex items-center gap-1.5">
+            <span className="font-semibold text-[13.5px] text-ink truncate group-hover:text-accent transition-colors">
+              {item.name}
+            </span>
+            {hasHealth && (
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-ok shrink-0 shadow-[0_0_8px_var(--status-ok)]"
+                title="已配置运行状态监控"
+              />
+            )}
+          </div>
+          {item.description ? (
+            <p className="text-[11.5px] text-muted line-clamp-1 mt-0.5">{item.description}</p>
+          ) : item.href ? (
+            <p className="text-[11px] text-subtle truncate mt-0.5 font-mono">{displayHost(item.href)}</p>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Homepage-faithful simulated Widget stat tiles */}
+      {svc && svc.widgets.length > 0 && (
+        <div className="space-y-1.5">
+          {svc.widgets.slice(0, 2).map((w, wi) => {
+            const fields = previewFieldsForWidget(w, catalog);
+            return (
+              <div
+                key={wi}
+                className="rounded-lg bg-surface-2/75 border border-line/80 p-1.5 space-y-1"
+              >
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[10px] font-medium text-accent inline-flex items-center gap-1">
+                    <Blocks className="w-2.5 h-2.5" />
+                    {catalog[w.type]?.label || w.type}
+                  </span>
+                  <span className="text-[9.5px] text-subtle uppercase tracking-wider">Widget</span>
+                </div>
+                <div
+                  className="grid gap-1"
+                  style={{ gridTemplateColumns: `repeat(${Math.min(fields.length, 4)}, minmax(0, 1fr))` }}
+                >
+                  {fields.map((f) => (
+                    <div
+                      key={f}
+                      className="rounded-md bg-surface/80 border border-line/60 px-1.5 py-1 text-center"
+                    >
+                      <div className="text-[11px] font-semibold text-ink tabular leading-tight">—</div>
+                      <div className="text-[9.5px] text-subtle truncate uppercase mt-0.5">{f}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Runtime / nested badges */}
+      {svc && (svc.nested || (svc.server && svc.container) || (svc.proxmoxNode && svc.proxmoxVMID) || svc.siteMonitor || svc.ping) && (
+        <div className="flex flex-wrap gap-1">
+          {svc.nested && (
+            <span className="badge badge-warn">嵌套子分组 ({svc.nested_items?.length || 0})</span>
+          )}
+          {svc.server && svc.container && (
+            <span className="badge badge-ok">
+              <Box className="w-2.5 h-2.5" />
+              {svc.container}
+            </span>
+          )}
+          {svc.proxmoxNode && svc.proxmoxVMID && (
+            <span className="badge badge-ok">
+              <Server className="w-2.5 h-2.5" />
+              PVE {svc.proxmoxVMID}
+            </span>
+          )}
+          {(svc.siteMonitor || svc.ping) && (
+            <span className="badge">
+              <Activity className="w-2.5 h-2.5" />
+              {svc.siteMonitor ? 'HTTP' : 'Ping'}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface SortableItemCardProps {
   id: string;
   group: StudioGroup;
   item: ServiceItem | BookmarkItem;
+  catalog: Record<string, ServiceWidgetSchema>;
   viewMode: 'grid' | 'list';
   batchMode: boolean;
   selected: boolean;
@@ -87,6 +222,7 @@ function SortableItemCard({
   id,
   group,
   item,
+  catalog,
   viewMode,
   batchMode,
   selected,
@@ -102,7 +238,7 @@ function SortableItemCard({
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
-    opacity: isDragging ? 0.45 : 1,
+    opacity: isDragging ? 0.25 : 1,
   };
 
   const isService = group.kind === 'services';
@@ -114,178 +250,99 @@ function SortableItemCard({
       <div
         ref={setNodeRef}
         style={style}
-        className={`group relative rounded-xl border p-3.5 bg-surface hover:border-line-strong transition-all flex flex-col gap-2.5 ${
-          selected ? 'border-accent ring-2 ring-accent/20' : 'border-line'
+        className={`group relative card-interactive p-3.5 flex flex-col justify-between gap-2.5 ${
+          selected ? 'border-accent ring-2 ring-accent/25' : ''
         }`}
       >
-        <div className="flex items-start gap-2.5">
-          {batchMode ? (
+        {/* Top-right batch checkbox OR bottom-right floating hover actions (never covers title) */}
+        {batchMode ? (
+          <div className="absolute top-2.5 right-2.5 z-10">
             <button
               type="button"
               onClick={onToggleSelect}
-              className="mt-1 text-accent shrink-0"
+              className="p-1 rounded-md text-accent"
               aria-label={`选择 ${item.name}`}
             >
               {selected ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4 text-muted" />}
             </button>
-          ) : (
+          </div>
+        ) : (
+          <div className="absolute bottom-2.5 right-2.5 z-10 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity glass-panel rounded-lg p-0.5 shadow-md">
             <button
               type="button"
               {...attributes}
               {...listeners}
-              className="mt-1 p-0.5 -ml-1 text-subtle hover:text-ink cursor-grab active:cursor-grabbing shrink-0"
-              title="拖动调整顺序"
+              className="p-1 rounded text-muted hover:text-ink cursor-grab active:cursor-grabbing"
+              title="拖动排序或跨组移动"
               aria-label={`拖动 ${item.name}`}
             >
               <GripVertical className="w-3.5 h-3.5" />
             </button>
-          )}
-
-          <button
-            type="button"
-            onClick={batchMode ? onToggleSelect : onEdit}
-            className="flex items-start gap-2.5 flex-1 min-w-0 text-left"
-          >
-            <ServiceIcon
-              icon={item.icon}
-              name={item.name}
-              abbr={bmk?.abbr}
-              kind={group.kind === 'bookmarks' ? 'bookmarks' : 'services'}
-              size="md"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="font-semibold text-[13.5px] text-ink truncate group-hover:text-accent transition-colors">
-                {item.name}
-              </div>
-              {item.description ? (
-                <div className="text-xs text-muted line-clamp-1 mt-0.5">{item.description}</div>
-              ) : item.href ? (
-                <div className="text-[11px] text-subtle truncate mt-0.5">{displayHost(item.href)}</div>
-              ) : null}
-            </div>
-          </button>
-
-          {item.href && item.href.startsWith('http') && (
-            <a
-              href={item.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="p-1 rounded-md text-subtle hover:text-accent hover:bg-surface-2 shrink-0"
-              title={item.href}
-              aria-label={`打开 ${item.name}`}
+            <button
+              type="button"
+              onClick={onEdit}
+              className="p-1 rounded text-muted hover:text-accent"
+              title="编辑"
+              aria-label={`编辑 ${item.name}`}
             >
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          )}
-        </div>
-
-        {/* Rich telemetry / integration badges */}
-        {svc && (
-          <div className="flex flex-wrap gap-1">
-            {svc.nested && <span className="badge badge-warn">嵌套子分组 ({svc.nested_items?.length || 0})</span>}
-            {svc.widgets.map((w, wi) => (
-              <span key={wi} className="badge badge-accent">
-                <Blocks className="w-2.5 h-2.5" />
-                {w.type}
-              </span>
-            ))}
-            {svc.server && svc.container && (
-              <span className="badge badge-ok">
-                <Box className="w-2.5 h-2.5" />
-                {svc.container}
-              </span>
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onDuplicate}
+              className="p-1 rounded text-muted hover:text-ink"
+              title="复制"
+              aria-label={`复制 ${item.name}`}
+            >
+              <Copy className="w-3.5 h-3.5" />
+            </button>
+            {item.href && item.href.startsWith('http') && (
+              <a
+                href={item.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-1 rounded text-muted hover:text-accent"
+                title={item.href}
+                aria-label={`打开 ${item.name}`}
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
             )}
-            {svc.proxmoxNode && svc.proxmoxVMID && (
-              <span className="badge badge-ok">
-                <Server className="w-2.5 h-2.5" />
-                PVE {svc.proxmoxVMID}
-              </span>
-            )}
-            {(svc.siteMonitor || svc.ping) && (
-              <span className="badge">
-                <Activity className="w-2.5 h-2.5" />
-                {svc.siteMonitor ? 'HTTP 监控' : 'Ping'}
-              </span>
-            )}
+            <button
+              type="button"
+              onClick={onDelete}
+              className="p-1 rounded text-muted hover:text-danger"
+              title="删除"
+              aria-label={`删除 ${item.name}`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 
-        {/* Quick actions bar */}
-        {!batchMode && (
-          <div className="flex items-center justify-between pt-1.5 border-t border-line/60 opacity-85 group-hover:opacity-100">
-            <div className="flex items-center gap-0.5">
-              <button
-                type="button"
-                disabled={isFirst}
-                onClick={() => onMoveDir(-1)}
-                className="p-1 rounded text-muted hover:text-ink hover:bg-surface-2 disabled:opacity-25"
-                title="前移"
-                aria-label="前移"
-              >
-                <ArrowUp className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                disabled={isLast}
-                onClick={() => onMoveDir(1)}
-                className="p-1 rounded text-muted hover:text-ink hover:bg-surface-2 disabled:opacity-25"
-                title="后移"
-                aria-label="后移"
-              >
-                <ArrowDown className="w-3 h-3" />
-              </button>
-            </div>
-            <div className="flex items-center gap-0.5">
-              <button
-                type="button"
-                onClick={onEdit}
-                className="p-1 rounded text-muted hover:text-accent hover:bg-surface-2"
-                title="编辑"
-                aria-label={`编辑 ${item.name}`}
-              >
-                <Pencil className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={onDuplicate}
-                className="p-1 rounded text-muted hover:text-ink hover:bg-surface-2"
-                title="复制"
-                aria-label={`复制 ${item.name}`}
-              >
-                <Copy className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={onDelete}
-                className="p-1 rounded text-muted hover:text-danger hover:bg-surface-2"
-                title="删除"
-                aria-label={`删除 ${item.name}`}
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
+        {/* Clickable main body */}
+        <button
+          type="button"
+          onClick={batchMode ? onToggleSelect : onEdit}
+          className="text-left w-full focus:outline-none"
+        >
+          <CardVisualBody group={group} item={item} catalog={catalog} />
+        </button>
       </div>
     );
   }
 
-  // Compact list row view
+  // Compact list view
   return (
     <div
       ref={setNodeRef}
       style={style}
-      className={`group flex items-center gap-2.5 px-3 py-2 border-t border-line first:border-t-0 hover:bg-surface-2/50 transition-colors ${
-        selected ? 'bg-accent-soft/50' : ''
+      className={`group flex items-center gap-2.5 px-3.5 py-2.5 border-t border-line first:border-t-0 hover:bg-surface-2/50 transition-colors ${
+        selected ? 'bg-accent-soft/45' : ''
       }`}
     >
       {batchMode ? (
-        <button
-          type="button"
-          onClick={onToggleSelect}
-          className="text-accent shrink-0"
-          aria-label={`选择 ${item.name}`}
-        >
+        <button type="button" onClick={onToggleSelect} className="text-accent shrink-0">
           {selected ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4 text-muted" />}
         </button>
       ) : (
@@ -315,7 +372,7 @@ function SortableItemCard({
         />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="font-medium text-sm text-ink truncate group-hover:text-accent">
+            <span className="font-medium text-[13.5px] text-ink truncate group-hover:text-accent">
               {item.name}
             </span>
             {svc?.widgets.map((w, wi) => (
@@ -330,9 +387,7 @@ function SortableItemCard({
               <span className="hidden md:inline-flex badge badge-ok">PVE {svc.proxmoxVMID}</span>
             )}
           </div>
-          {item.description && (
-            <div className="text-xs text-muted truncate">{item.description}</div>
-          )}
+          {item.description && <div className="text-xs text-muted truncate">{item.description}</div>}
         </div>
       </button>
 
@@ -341,7 +396,7 @@ function SortableItemCard({
           href={item.href}
           target="_blank"
           rel="noopener noreferrer"
-          className="hidden lg:inline-flex items-center gap-1 text-xs text-subtle hover:text-accent max-w-[220px] truncate"
+          className="hidden lg:inline-flex items-center gap-1 text-xs text-subtle hover:text-accent max-w-[220px] truncate font-mono"
           title={item.href}
         >
           <span className="truncate">{displayHost(item.href)}</span>
@@ -356,7 +411,6 @@ function SortableItemCard({
             disabled={isFirst}
             onClick={() => onMoveDir(-1)}
             className="p-1 rounded text-muted hover:text-ink hover:bg-surface-2 disabled:opacity-25"
-            title="上移"
             aria-label="上移"
           >
             <ArrowUp className="w-3.5 h-3.5" />
@@ -366,7 +420,6 @@ function SortableItemCard({
             disabled={isLast}
             onClick={() => onMoveDir(1)}
             className="p-1 rounded text-muted hover:text-ink hover:bg-surface-2 disabled:opacity-25"
-            title="下移"
             aria-label="下移"
           >
             <ArrowDown className="w-3.5 h-3.5" />
@@ -375,7 +428,6 @@ function SortableItemCard({
             type="button"
             onClick={onEdit}
             className="p-1.5 rounded text-muted hover:text-accent hover:bg-surface-2"
-            title="编辑"
             aria-label={`编辑 ${item.name}`}
           >
             <Pencil className="w-3.5 h-3.5" />
@@ -384,7 +436,6 @@ function SortableItemCard({
             type="button"
             onClick={onDuplicate}
             className="p-1.5 rounded text-muted hover:text-ink hover:bg-surface-2"
-            title="复制"
             aria-label={`复制 ${item.name}`}
           >
             <Copy className="w-3.5 h-3.5" />
@@ -393,13 +444,34 @@ function SortableItemCard({
             type="button"
             onClick={onDelete}
             className="p-1.5 rounded text-muted hover:text-danger hover:bg-surface-2"
-            title="删除"
             aria-label={`删除 ${item.name}`}
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+function DroppableGroupBody({
+  group,
+  viewMode,
+  children,
+}: {
+  group: StudioGroup;
+  viewMode: 'grid' | 'list';
+  children: React.ReactNode;
+}) {
+  const { isOver, setNodeRef } = useDroppable({ id: `group-drop:${group.kind}:${group.index}` });
+  return (
+    <div
+      ref={setNodeRef}
+      className={`transition-colors ${viewMode === 'grid' ? 'p-4' : ''} ${
+        isOver ? 'bg-accent-soft/35 ring-2 ring-inset ring-accent/40' : ''
+      }`}
+    >
+      {children}
     </div>
   );
 }
@@ -411,6 +483,7 @@ export function StudioPage() {
   const navigate = useNavigate();
 
   const [studio, setStudio] = useState<StudioState | null>(null);
+  const [infoWidgets, setInfoWidgets] = useState<InfoWidgetItem[]>([]);
   const [catalog, setCatalog] = useState<Record<string, ServiceWidgetSchema>>({});
   const [loading, setLoading] = useState(true);
 
@@ -428,6 +501,10 @@ export function StudioPage() {
   const [batchMode, setBatchMode] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [batchMoveGroup, setBatchMoveGroup] = useState<string>('');
+  const [draggingItem, setDraggingItem] = useState<{
+    group: StudioGroup;
+    item: ServiceItem | BookmarkItem;
+  } | null>(null);
 
   // Drawers & modals
   const [groupDrawer, setGroupDrawer] = useState<{ open: boolean; group: StudioGroup | null }>({
@@ -458,12 +535,14 @@ export function StudioPage() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [s, cat] = await Promise.all([
+      const [s, cat, info] = await Promise.all([
         apiFetch<StudioState>('/studio'),
         apiFetch<{ catalog: Record<string, ServiceWidgetSchema> }>('/widgets/catalog'),
+        apiFetch<{ items: InfoWidgetItem[] }>('/widgets/info'),
       ]);
       setStudio(s);
       setCatalog(cat.catalog || {});
+      setInfoWidgets(info.items || []);
     } catch (err: any) {
       pushToast({ kind: 'error', message: err?.message || '加载首页内容失败。' });
     } finally {
@@ -475,20 +554,35 @@ export function StudioPage() {
     loadAll();
   }, [loadAll]);
 
-  // Handle incoming prefill from Widget Center or Docker Discovery
+  // Handle incoming prefill or Command Palette actions
   useEffect(() => {
     if (!studio) return;
-    const state = location.state as { prefillService?: ServicePrefill } | null;
+    const state = location.state as {
+      prefillService?: ServicePrefill;
+      openNewGroup?: boolean;
+      editItem?: { kind: 'services' | 'bookmarks'; groupIndex: number; itemIndex: number };
+    } | null;
     const widgetParam = searchParams.get('newWidget');
-    if (state?.prefillService) {
+
+    if (state?.openNewGroup) {
+      setGroupDrawer({ open: true, group: null });
+      navigate(location.pathname, { replace: true, state: null });
+    } else if (state?.editItem) {
+      const { kind, groupIndex, itemIndex } = state.editItem;
+      const g = studio.groups.find((x) => x.kind === kind && x.index === groupIndex);
+      const it = g?.items.find((x) => x.index === itemIndex);
+      if (it) {
+        if (kind === 'services') {
+          setServiceDrawer({ open: true, groupIndex, item: it as ServiceItem, prefill: null });
+        } else {
+          setBookmarkDrawer({ open: true, groupIndex, item: it as BookmarkItem });
+        }
+      }
+      navigate(location.pathname, { replace: true, state: null });
+    } else if (state?.prefillService) {
       const svcGroups = studio.groups.filter((g) => g.kind === 'services');
       const targetIdx = state.prefillService.groupIndex ?? svcGroups[0]?.index ?? 0;
-      setServiceDrawer({
-        open: true,
-        groupIndex: targetIdx,
-        item: null,
-        prefill: state.prefillService,
-      });
+      setServiceDrawer({ open: true, groupIndex: targetIdx, item: null, prefill: state.prefillService });
       navigate(location.pathname, { replace: true, state: null });
     } else if (widgetParam) {
       const svcGroups = studio.groups.filter((g) => g.kind === 'services');
@@ -503,7 +597,7 @@ export function StudioPage() {
     }
   }, [studio, location.state, location.pathname, navigate, searchParams, setSearchParams]);
 
-  // Keyboard shortcuts: '/' focuses search, 'n' opens new group when not typing
+  // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -526,6 +620,24 @@ export function StudioPage() {
       localStorage.setItem('studio-view-mode', mode);
     } catch {}
   };
+
+  const stats = useMemo(() => {
+    if (!studio) return { services: 0, bookmarks: 0, widgets: 0, groups: 0 };
+    let services = 0;
+    let bookmarks = 0;
+    let widgets = 0;
+    for (const g of studio.groups) {
+      if (g.kind === 'services') {
+        services += g.items.length;
+        for (const it of g.items as ServiceItem[]) {
+          widgets += it.widgets?.length || 0;
+        }
+      } else if (g.kind === 'bookmarks') {
+        bookmarks += g.items.length;
+      }
+    }
+    return { services, bookmarks, widgets, groups: studio.groups.length };
+  }, [studio]);
 
   const hasCommonGroups = useMemo(
     () => Boolean(studio?.groups.some((g) => !g.layout.tab)),
@@ -564,11 +676,6 @@ export function StudioPage() {
       });
   }, [studio, kindFilter, activeTab, query]);
 
-  const totalItems = useMemo(
-    () => studio?.groups.reduce((acc, g) => acc + g.items.length, 0) || 0,
-    [studio]
-  );
-
   const handleMoveGroupDir = async (group: StudioGroup, dir: -1 | 1) => {
     if (!studio) return;
     const allNames = studio.groups.map((g) => g.name);
@@ -580,10 +687,8 @@ export function StudioPage() {
     if (idxA < 0 || idxB < 0) return;
     const ordered = arrayMove(allNames, idxA, idxB);
 
-    // Optimistic reorder
     const prev = studio;
-    const reorderedGroups = arrayMove(studio.groups, idxA, idxB);
-    setStudio({ ...studio, groups: reorderedGroups });
+    setStudio({ ...studio, groups: arrayMove(studio.groups, idxA, idxB) });
     try {
       const next = await apiFetch<StudioState>('/studio/groups/reorder', {
         method: 'POST',
@@ -607,7 +712,6 @@ export function StudioPage() {
     if (sourceGroup === targetGroup && sourceIndex === targetIndex) return;
     const prev = studio;
 
-    // Optimistic local state update
     const nextGroups = studio.groups.map((g) => ({ ...g, items: [...g.items] }));
     const srcG = nextGroups.find((g) => g.kind === kind && g.index === sourceGroup);
     const dstG = nextGroups.find((g) => g.kind === kind && g.index === targetGroup);
@@ -637,30 +741,36 @@ export function StudioPage() {
     }
   };
 
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over || active.id === over.id || !studio) return;
-    // Item IDs format: "item:{kind}:{groupIndex}:{itemIndex}"
-    const activeParts = String(active.id).split(':');
-    const overParts = String(over.id).split(':');
-    if (activeParts[0] === 'item' && overParts[0] === 'item') {
-      const kind = activeParts[1] as 'services' | 'bookmarks';
-      if (overParts[1] !== kind) return;
-      handleMoveItem(
-        kind,
-        Number(activeParts[2]),
-        Number(activeParts[3]),
-        Number(overParts[2]),
-        Number(overParts[3])
-      );
+  const handleDragStart = (event: DragStartEvent) => {
+    if (!studio) return;
+    const parts = String(event.active.id).split(':');
+    if (parts[0] === 'item') {
+      const g = studio.groups.find((x) => x.kind === parts[1] && x.index === Number(parts[2]));
+      const it = g?.items.find((x) => x.index === Number(parts[3]));
+      if (g && it) setDraggingItem({ group: g, item: it });
     }
   };
 
-  const handleDuplicate = async (
-    kind: 'services' | 'bookmarks',
-    groupIndex: number,
-    itemIndex: number
-  ) => {
+  const handleDragEnd = (event: DragEndEvent) => {
+    setDraggingItem(null);
+    const { active, over } = event;
+    if (!over || active.id === over.id || !studio) return;
+
+    const activeParts = String(active.id).split(':');
+    const overParts = String(over.id).split(':');
+    if (activeParts[0] !== 'item') return;
+    const kind = activeParts[1] as 'services' | 'bookmarks';
+
+    if (overParts[0] === 'item' && overParts[1] === kind) {
+      handleMoveItem(kind, Number(activeParts[2]), Number(activeParts[3]), Number(overParts[2]), Number(overParts[3]));
+    } else if (overParts[0] === 'group-drop' && overParts[1] === kind) {
+      const targetGroupIdx = Number(overParts[2]);
+      const dstGroup = studio.groups.find((g) => g.kind === kind && g.index === targetGroupIdx);
+      handleMoveItem(kind, Number(activeParts[2]), Number(activeParts[3]), targetGroupIdx, dstGroup?.items.length || 0);
+    }
+  };
+
+  const handleDuplicate = async (kind: 'services' | 'bookmarks', groupIndex: number, itemIndex: number) => {
     if (!studio) return;
     try {
       const next = await apiFetch<StudioState>(
@@ -668,12 +778,7 @@ export function StudioPage() {
         { method: 'POST', body: { revision: studio.revision } }
       );
       setStudio(next);
-      pushToast({
-        kind: 'success',
-        message: '已复制条目。',
-        undoBackupId: next.backup_id,
-        onUndoSuccess: loadAll,
-      });
+      pushToast({ kind: 'success', message: '已复制条目。', undoBackupId: next.backup_id, onUndoSuccess: loadAll });
     } catch (err: any) {
       pushToast({ kind: 'error', message: err?.message || '复制失败。' });
     }
@@ -709,19 +814,12 @@ export function StudioPage() {
     });
   };
 
-  const parseSelectedRefs = () =>
-    Array.from(selectedKeys).map((k) => {
-      const [kind, gi, ii] = k.split(':');
-      return {
-        kind: kind as 'services' | 'bookmarks',
-        group_index: Number(gi),
-        item_index: Number(ii),
-      };
-    });
-
   const runBatchAction = async (action: 'delete' | 'move') => {
     if (!studio || selectedKeys.size === 0) return;
-    const items = parseSelectedRefs();
+    const items = Array.from(selectedKeys).map((k) => {
+      const [kind, gi, ii] = k.split(':');
+      return { kind: kind as 'services' | 'bookmarks', group_index: Number(gi), item_index: Number(ii) };
+    });
     if (action === 'move' && !batchMoveGroup) {
       pushToast({ kind: 'error', message: '请先选择目标分组。' });
       return;
@@ -752,10 +850,13 @@ export function StudioPage() {
 
   if (loading || !studio) {
     return (
-      <div className="space-y-4 animate-pulse">
-        <div className="h-9 w-56 rounded-lg bg-surface-2" />
-        <div className="h-12 rounded-xl bg-surface-2" />
-        <div className="h-56 rounded-xl bg-surface-2" />
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="h-20 card animate-pulse" />
+          ))}
+        </div>
+        <div className="h-56 card animate-pulse" />
       </div>
     );
   }
@@ -765,20 +866,22 @@ export function StudioPage() {
 
   return (
     <div className="space-y-5">
-      {/* Header */}
+      {/* Header Row */}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-ink">首页画布 Studio</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-ink flex items-center gap-2">
+            <span>{studio.global_settings.title || 'Homepage'}</span>
+            <span className="badge badge-accent font-normal">
+              <Sparkles className="w-3 h-3" />
+              Studio 画布
+            </span>
+          </h1>
           <p className="text-xs text-muted mt-0.5">
-            {studio.groups.length} 个分组 · {totalItems} 个条目 · 拖拽即刻保存，按 <kbd className="px-1 py-0.5 rounded bg-surface-2 border border-line text-[10px]">/</kbd> 搜索、<kbd className="px-1 py-0.5 rounded bg-surface-2 border border-line text-[10px]">N</kbd> 新建分组
+            点击任意卡片即时抽屉编辑 · 拖动卡片跨组重排 · 按 <kbd className="px-1 py-0.5 rounded bg-surface-2 border border-line text-[10px]">⌘K</kbd> 全局搜索
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => setTabModalOpen(true)}
-          >
+          <button type="button" className="btn btn-secondary" onClick={() => setTabModalOpen(true)}>
             <Layers className="w-4 h-4" />
             管理标签 ({studio.tabs.length})
           </button>
@@ -793,28 +896,126 @@ export function StudioPage() {
         </div>
       </header>
 
-      {/* Unified Tab Bar */}
+      {/* Bento Stats Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {[
+          {
+            label: '服务卡片',
+            val: stats.services,
+            icon: Server,
+            color: 'text-indigo-500 bg-indigo-500/12 border-indigo-500/20',
+            onClick: () => setKindFilter(kindFilter === 'services' ? 'all' : 'services'),
+            active: kindFilter === 'services',
+          },
+          {
+            label: '书签入口',
+            val: stats.bookmarks,
+            icon: Bookmark,
+            color: 'text-amber-500 bg-amber-500/12 border-amber-500/20',
+            onClick: () => setKindFilter(kindFilter === 'bookmarks' ? 'all' : 'bookmarks'),
+            active: kindFilter === 'bookmarks',
+          },
+          {
+            label: '已挂服务组件',
+            val: stats.widgets,
+            icon: Blocks,
+            color: 'text-violet-500 bg-violet-500/12 border-violet-500/20',
+            onClick: () => navigate('/widget-center'),
+            active: false,
+          },
+          {
+            label: '分组与标签',
+            val: `${stats.groups} 组 · ${studio.tabs.length} 标签`,
+            icon: Layers,
+            color: 'text-sky-500 bg-sky-500/12 border-sky-500/20',
+            onClick: () => setTabModalOpen(true),
+            active: false,
+          },
+        ].map((card) => {
+          const Icon = card.icon;
+          return (
+            <button
+              key={card.label}
+              type="button"
+              onClick={card.onClick}
+              className={`card-interactive p-3.5 flex items-center gap-3 text-left ${
+                card.active ? 'border-accent ring-2 ring-accent/20' : ''
+              }`}
+            >
+              <span className={`w-10 h-10 rounded-xl border grid place-items-center shrink-0 ${card.color}`}>
+                <Icon className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[11px] text-muted">{card.label}</div>
+                <div className="text-base font-semibold text-ink tabular truncate mt-0.5">{card.val}</div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Live Homepage Header Bar Preview (Top Info Widgets) */}
+      {infoWidgets.length > 0 && (
+        <div className="card px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-indigo-500/[0.06] via-transparent to-sky-500/[0.06]">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-subtle inline-flex items-center gap-1 mr-1">
+              <PanelTop className="w-3.5 h-3.5 text-accent" />
+              页头组件预览
+            </span>
+            {infoWidgets.map((w) => (
+              <button
+                key={w.index}
+                type="button"
+                onClick={() => navigate('/widgets')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface/80 border border-line hover:border-accent/40 text-xs text-ink transition-colors"
+                title="点击前往顶部组件编辑"
+              >
+                {w.type === 'datetime' ? (
+                  <Clock className="w-3 h-3 text-sky-500" />
+                ) : w.type === 'search' ? (
+                  <Search className="w-3 h-3 text-indigo-500" />
+                ) : w.type === 'resources' || w.type === 'glances' ? (
+                  <Cpu className="w-3 h-3 text-emerald-500" />
+                ) : (
+                  <Sparkles className="w-3 h-3 text-violet-500" />
+                )}
+                <span className="font-medium">{w.title}</span>
+                <span className="text-muted text-[11px] max-w-[140px] truncate">{w.summary}</span>
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/widgets')}
+            className="text-xs text-accent hover:underline shrink-0"
+          >
+            编辑页头 →
+          </button>
+        </div>
+      )}
+
+      {/* Homepage Tab Strip */}
       {(studio.tabs.length > 0 || hasCommonGroups) && (
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
           <button
             type="button"
             onClick={() => setActiveTab('*')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all ${
               activeTab === '*'
-                ? 'bg-accent text-white shadow-xs'
-                : 'bg-surface border border-line text-muted hover:text-ink hover:bg-surface-2'
+                ? 'bg-accent text-white shadow-[0_4px_14px_-3px_rgba(99,102,241,0.55)]'
+                : 'card hover:border-line-strong text-muted hover:text-ink'
             }`}
           >
-            全部标签 ({studio.groups.length})
+            全部标签 <span className="ml-1 opacity-80 tabular">{studio.groups.length}</span>
           </button>
           {hasCommonGroups && studio.tabs.length > 0 && (
             <button
               type="button"
               onClick={() => setActiveTab('__common__')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all ${
                 activeTab === '__common__'
-                  ? 'bg-accent text-white shadow-xs'
-                  : 'bg-surface border border-line text-muted hover:text-ink hover:bg-surface-2'
+                  ? 'bg-accent text-white shadow-[0_4px_14px_-3px_rgba(99,102,241,0.55)]'
+                  : 'card hover:border-line-strong text-muted hover:text-ink'
               }`}
             >
               公共分组
@@ -825,43 +1026,30 @@ export function StudioPage() {
               key={tab.name}
               type="button"
               onClick={() => setActiveTab(tab.name)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all ${
                 activeTab === tab.name
-                  ? 'bg-accent text-white shadow-xs'
-                  : 'bg-surface border border-line text-muted hover:text-ink hover:bg-surface-2'
+                  ? 'bg-accent text-white shadow-[0_4px_14px_-3px_rgba(99,102,241,0.55)]'
+                  : 'card hover:border-line-strong text-muted hover:text-ink'
               }`}
             >
               {tab.name}
-              <span className="ml-1.5 opacity-75">{tab.group_count}</span>
+              <span className="ml-1.5 opacity-80 tabular">{tab.group_count}</span>
             </button>
           ))}
         </div>
       )}
 
-      {/* Filter & View Toolbar */}
+      {/* Filter & View Bar */}
       <div className="card p-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-1">
-          {(
-            [
-              ['all', '全部'],
-              ['services', '服务'],
-              ['bookmarks', '书签'],
-            ] as const
-          ).map(([val, label]) => (
-            <button
-              key={val}
-              type="button"
-              onClick={() => setKindFilter(val)}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
-                kindFilter === val
-                  ? 'bg-accent-soft text-accent'
-                  : 'text-muted hover:text-ink hover:bg-surface-2'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          value={kindFilter}
+          onChange={setKindFilter}
+          options={[
+            { value: 'all', label: '全部', count: stats.services + stats.bookmarks },
+            { value: 'services', label: '服务', count: stats.services },
+            { value: 'bookmarks', label: '书签', count: stats.bookmarks },
+          ]}
+        />
 
         <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial justify-end">
           <div className="relative flex-1 sm:w-64 sm:flex-initial">
@@ -871,7 +1059,7 @@ export function StudioPage() {
               className="input pl-8 h-8 text-xs"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索分组、服务、描述或域名…"
+              placeholder="过滤当前画布…"
             />
             {query && (
               <button
@@ -894,41 +1082,25 @@ export function StudioPage() {
             className={`btn btn-sm ${batchMode ? 'btn-primary' : 'btn-secondary'}`}
           >
             <CheckSquare className="w-3.5 h-3.5" />
-            {batchMode ? '退出批量' : '批量操作'}
+            {batchMode ? '退出批量' : '批量管理'}
           </button>
 
-          <div className="inline-flex rounded-lg border border-line bg-surface-2 p-0.5">
-            <button
-              type="button"
-              onClick={() => toggleViewMode('grid')}
-              className={`p-1.5 rounded-md transition-colors ${
-                viewMode === 'grid' ? 'bg-surface text-ink shadow-xs' : 'text-muted hover:text-ink'
-              }`}
-              title="画布网格视图"
-              aria-label="画布网格视图"
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => toggleViewMode('list')}
-              className={`p-1.5 rounded-md transition-colors ${
-                viewMode === 'list' ? 'bg-surface text-ink shadow-xs' : 'text-muted hover:text-ink'
-              }`}
-              title="紧凑列表视图"
-              aria-label="紧凑列表视图"
-            >
-              <List className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          <SegmentedControl
+            value={viewMode}
+            onChange={toggleViewMode}
+            options={[
+              { value: 'grid', label: '画布', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+              { value: 'list', label: '列表', icon: <List className="w-3.5 h-3.5" /> },
+            ]}
+          />
         </div>
       </div>
 
       {/* Batch Action Bar */}
       {batchMode && (
-        <div className="card px-4 py-2.5 border-accent/40 bg-accent-soft/40 flex flex-wrap items-center justify-between gap-3">
+        <div className="card px-4 py-2.5 border-accent/40 bg-accent-soft/45 flex flex-wrap items-center justify-between gap-3 anim-fade">
           <span className="text-xs font-medium text-ink">
-            已选择 <b>{selectedKeys.size}</b> 个条目
+            已选择 <b className="tabular">{selectedKeys.size}</b> 个条目
           </span>
           <div className="flex flex-wrap items-center gap-2">
             {batchSingleKind && (
@@ -973,14 +1145,14 @@ export function StudioPage() {
       {/* Groups Canvas */}
       {visibleGroups.length === 0 ? (
         <div className="card p-12 text-center space-y-3 border-dashed">
-          <div className="w-11 h-11 rounded-xl bg-surface-2 text-muted grid place-items-center mx-auto">
-            <Search className="w-5 h-5" />
+          <div className="w-12 h-12 rounded-2xl bg-accent-soft text-accent grid place-items-center mx-auto">
+            <LayoutGrid className="w-6 h-6" />
           </div>
           <h2 className="text-base font-semibold text-ink">
             {query ? '没有匹配的分组或条目' : '当前视图下还没有分组'}
           </h2>
           <p className="text-xs text-muted">
-            {query ? '可以清空搜索关键词或切换筛选条件。' : '点击「新建分组」开始组织你的 Homepage 导航。'}
+            {query ? '清空筛选词即可恢复全部内容。' : '新建一个服务或书签分组，开始搭建你的 Homepage。'}
           </p>
           {query ? (
             <button
@@ -1006,8 +1178,14 @@ export function StudioPage() {
           )}
         </div>
       ) : (
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-          <div className="space-y-4">
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+          onDragCancel={() => setDraggingItem(null)}
+        >
+          <div className="space-y-5">
             {visibleGroups.map((group, gIdx) => {
               const isCollapsed = Boolean(collapsedGroups[group.id]) && !query;
               const cols = group.layout.columns || (group.kind === 'bookmarks' ? 4 : 3);
@@ -1025,21 +1203,17 @@ export function StudioPage() {
 
               return (
                 <section key={group.id} className="card overflow-hidden">
-                  <header className="px-4 py-3 bg-surface-2/40 border-b border-line flex flex-wrap items-center justify-between gap-2">
+                  <header className="px-4 py-3 bg-surface-2/45 border-b border-line flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <button
                         type="button"
                         onClick={() =>
                           setCollapsedGroups((prev) => ({ ...prev, [group.id]: !prev[group.id] }))
                         }
-                        className="p-1 rounded text-muted hover:text-ink hover:bg-surface-2"
+                        className="p-1 rounded-md text-muted hover:text-ink hover:bg-surface-2"
                         aria-label={isCollapsed ? '展开分组' : '折叠分组'}
                       >
-                        {isCollapsed ? (
-                          <ChevronRight className="w-4 h-4" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4" />
-                        )}
+                        {isCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                       </button>
 
                       {group.layout.icon ? (
@@ -1051,12 +1225,12 @@ export function StudioPage() {
                         />
                       ) : (
                         <span
-                          className={`w-7 h-7 rounded-lg grid place-items-center shrink-0 ${
+                          className={`w-7 h-7 rounded-lg grid place-items-center shrink-0 border ${
                             group.kind === 'bookmarks'
-                              ? 'bg-amber-500/12 text-amber-600 dark:text-amber-400'
+                              ? 'bg-amber-500/12 text-amber-500 border-amber-500/20'
                               : group.kind === 'layout'
-                                ? 'bg-surface-2 text-muted'
-                                : 'bg-accent-soft text-accent'
+                                ? 'bg-surface-2 text-muted border-line'
+                                : 'bg-accent-soft text-accent border-accent/20'
                           }`}
                         >
                           {group.kind === 'bookmarks' ? (
@@ -1069,30 +1243,19 @@ export function StudioPage() {
                         </span>
                       )}
 
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <h2 className="text-sm font-semibold text-ink truncate">{group.name}</h2>
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <h2 className="text-[14px] font-semibold text-ink truncate">{group.name}</h2>
+                        <span className="badge tabular">
+                          {group.kind === 'services' ? '服务' : group.kind === 'bookmarks' ? '书签' : '仅布局'} · {group.items.length}
+                        </span>
+                        {group.layout.tab && <span className="badge badge-accent">Tab: {group.layout.tab}</span>}
+                        {(group.layout.style || group.layout.columns) && (
                           <span className="badge">
-                            {group.kind === 'services'
-                              ? '服务'
-                              : group.kind === 'bookmarks'
-                                ? '书签'
-                                : '仅布局'}
-                            · {group.items.length}
+                            {group.layout.style || 'auto'}
+                            {group.layout.columns ? ` · ${group.layout.columns}列` : ''}
                           </span>
-                          {group.layout.tab && (
-                            <span className="badge badge-accent">Tab: {group.layout.tab}</span>
-                          )}
-                          {(group.layout.style || group.layout.columns) && (
-                            <span className="badge">
-                              {group.layout.style || 'auto'}
-                              {group.layout.columns ? ` · ${group.layout.columns}列` : ''}
-                            </span>
-                          )}
-                          {group.ambiguous && (
-                            <span className="badge badge-warn">重名分组，建议检查 YAML</span>
-                          )}
-                        </div>
+                        )}
+                        {group.ambiguous && <span className="badge badge-warn">重名分组</span>}
                       </div>
                     </div>
 
@@ -1103,18 +1266,9 @@ export function StudioPage() {
                           className="btn btn-sm btn-secondary"
                           onClick={() => {
                             if (group.kind === 'services') {
-                              setServiceDrawer({
-                                open: true,
-                                groupIndex: group.index,
-                                item: null,
-                                prefill: null,
-                              });
+                              setServiceDrawer({ open: true, groupIndex: group.index, item: null, prefill: null });
                             } else {
-                              setBookmarkDrawer({
-                                open: true,
-                                groupIndex: group.index,
-                                item: null,
-                              });
+                              setBookmarkDrawer({ open: true, groupIndex: group.index, item: null });
                             }
                           }}
                         >
@@ -1126,7 +1280,7 @@ export function StudioPage() {
                         type="button"
                         disabled={gIdx === 0}
                         onClick={() => handleMoveGroupDir(group, -1)}
-                        className="p-1.5 rounded-md text-muted hover:text-ink hover:bg-surface-2 disabled:opacity-25"
+                        className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-surface-2 disabled:opacity-25"
                         title="上移分组"
                         aria-label={`上移分组 ${group.name}`}
                       >
@@ -1136,7 +1290,7 @@ export function StudioPage() {
                         type="button"
                         disabled={gIdx === visibleGroups.length - 1}
                         onClick={() => handleMoveGroupDir(group, 1)}
-                        className="p-1.5 rounded-md text-muted hover:text-ink hover:bg-surface-2 disabled:opacity-25"
+                        className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-surface-2 disabled:opacity-25"
                         title="下移分组"
                         aria-label={`下移分组 ${group.name}`}
                       >
@@ -1146,7 +1300,7 @@ export function StudioPage() {
                         <button
                           type="button"
                           onClick={() => setGroupDrawer({ open: true, group })}
-                          className="p-1.5 rounded-md text-muted hover:text-ink hover:bg-surface-2"
+                          className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-surface-2"
                           title="分组设置"
                           aria-label={`${group.name} 的分组设置`}
                         >
@@ -1157,22 +1311,19 @@ export function StudioPage() {
                   </header>
 
                   {!isCollapsed && (
-                    <div className={viewMode === 'grid' ? 'p-3.5' : ''}>
+                    <DroppableGroupBody group={group} viewMode={viewMode}>
                       {group.kind === 'layout' ? (
                         <div className="p-4 text-xs text-muted">
-                          此分组仅在 <code>settings.yaml</code> 的 <code>layout</code> 中定义，尚未在{' '}
-                          <code>services.yaml</code> 或 <code>bookmarks.yaml</code> 中添加内容。
+                          此分组仅在 <code>settings.yaml</code> 中定义了布局。
                         </div>
                       ) : group.items.length === 0 ? (
-                        <div className="p-6 text-center text-xs text-muted">
-                          该分组还没有条目，点击右上角「添加{group.kind === 'services' ? '服务' : '书签'}」。
+                        <div className="rounded-xl border border-dashed border-line-strong/60 p-7 text-center text-xs text-muted">
+                          暂无{group.kind === 'services' ? '服务' : '书签'} — 可直接将其他分组的卡片拖入此处，或点击右上角添加。
                         </div>
                       ) : (
                         <SortableContext
                           items={itemIds}
-                          strategy={
-                            viewMode === 'grid' ? rectSortingStrategy : verticalListSortingStrategy
-                          }
+                          strategy={viewMode === 'grid' ? rectSortingStrategy : verticalListSortingStrategy}
                         >
                           <div className={viewMode === 'grid' ? `grid gap-3 ${gridColsClass}` : ''}>
                             {group.items.map((item, idx) => {
@@ -1183,6 +1334,7 @@ export function StudioPage() {
                                   id={`item:${key}`}
                                   group={group}
                                   item={item}
+                                  catalog={catalog}
                                   viewMode={viewMode}
                                   batchMode={batchMode}
                                   selected={selectedKeys.has(key)}
@@ -1209,11 +1361,7 @@ export function StudioPage() {
                                     }
                                   }}
                                   onDuplicate={() =>
-                                    handleDuplicate(
-                                      group.kind as 'services' | 'bookmarks',
-                                      group.index,
-                                      item.index
-                                    )
+                                    handleDuplicate(group.kind as 'services' | 'bookmarks', group.index, item.index)
                                   }
                                   onDelete={() =>
                                     setDeleteTarget({
@@ -1240,12 +1388,21 @@ export function StudioPage() {
                           </div>
                         </SortableContext>
                       )}
-                    </div>
+                    </DroppableGroupBody>
                   )}
                 </section>
               );
             })}
           </div>
+
+          {/* Floating Glass DragOverlay */}
+          <DragOverlay dropAnimation={{ duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }}>
+            {draggingItem && (
+              <div className="glass-panel rounded-xl p-3.5 w-72 border-accent/60 shadow-2xl rotate-[1deg]">
+                <CardVisualBody group={draggingItem.group} item={draggingItem.item} catalog={catalog} isOverlay />
+              </div>
+            )}
+          </DragOverlay>
         </DndContext>
       )}
 
@@ -1289,7 +1446,7 @@ export function StudioPage() {
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title={`删除「${deleteTarget?.name || ''}」？`}
-        description="条目将从配置文件中移除，删除后可在通知栏一键撤销。"
+        description="条目将从配置文件中移除，删除后可在右上角通知栏一键撤销。"
         confirmLabel="删除"
         onConfirm={handleDeleteItem}
         onClose={() => setDeleteTarget(null)}

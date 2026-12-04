@@ -6,6 +6,7 @@ import type { GroupLayout, StudioGroup, StudioState } from '@/types';
 import { SlideOver } from '@/components/SlideOver';
 import { IconPicker } from '@/components/IconPicker';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { Switch } from '@/components/Switch';
 
 interface GroupDrawerProps {
   open: boolean;
@@ -285,21 +286,17 @@ export function GroupDrawer({
                 ['useGroupColumns', '强制应用此组列数', '通过 custom.js 精确应用列数'],
               ] as const
             ).map(([key, label, help]) => (
-              <label
+              <div
                 key={key}
-                className="flex items-start gap-2.5 p-2.5 rounded-lg border border-line bg-surface-2/40 cursor-pointer hover:border-line-strong"
+                className="p-3 rounded-xl border border-line bg-surface-2/40 hover:border-line-strong transition-colors"
               >
-                <input
-                  type="checkbox"
-                  className="mt-0.5 accent-accent w-4 h-4 shrink-0"
+                <Switch
                   checked={Boolean(layout[key])}
-                  onChange={(e) => setLayout({ ...layout, [key]: e.target.checked })}
+                  label={label}
+                  description={help}
+                  onChange={(next) => setLayout({ ...layout, [key]: next })}
                 />
-                <span className="min-w-0">
-                  <span className="block text-xs font-medium text-ink">{label}</span>
-                  <span className="block text-[11px] text-muted">{help}</span>
-                </span>
-              </label>
+              </div>
             ))}
           </div>
 

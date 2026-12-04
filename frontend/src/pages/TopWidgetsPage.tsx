@@ -14,6 +14,8 @@ import { useToast } from '@/context/ToastContext';
 import type { InfoWidgetCatalogItem, InfoWidgetItem } from '@/types';
 import { SlideOver } from '@/components/SlideOver';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { Switch } from '@/components/Switch';
+import { IconPicker } from '@/components/IconPicker';
 
 interface InfoWidgetsState {
   revision: string;
@@ -476,24 +478,12 @@ export function TopWidgetsPage() {
                   />
                 </label>
               )}
-              <label className="flex items-center gap-2 text-xs text-ink">
-                <input
-                  type="checkbox"
-                  className="accent-accent w-4 h-4"
-                  checked={Boolean(drawer.config.focus)}
-                  onChange={(e) => setCfg('focus', e.target.checked)}
-                />
-                打开首页自动聚焦搜索框
-              </label>
-              <label className="flex items-center gap-2 text-xs text-ink">
-                <input
-                  type="checkbox"
-                  className="accent-accent w-4 h-4"
-                  checked={Boolean(drawer.config.showSearchSuggestions)}
-                  onChange={(e) => setCfg('showSearchSuggestions', e.target.checked)}
-                />
-                启用搜索建议
-              </label>
+              <div className="p-2.5 rounded-xl border border-line bg-surface-2/35">
+                <Switch checked={Boolean(drawer.config.focus)} label="打开首页自动聚焦搜索框" onChange={(next) => setCfg('focus', next)} />
+              </div>
+              <div className="p-2.5 rounded-xl border border-line bg-surface-2/35">
+                <Switch checked={Boolean(drawer.config.showSearchSuggestions)} label="启用搜索建议" onChange={(next) => setCfg('showSearchSuggestions', next)} />
+              </div>
             </div>
           )}
 
@@ -603,18 +593,9 @@ export function TopWidgetsPage() {
                     ['expanded', '展开详情'],
                   ] as const
                 ).map(([k, label]) => (
-                  <label
-                    key={k}
-                    className="flex items-center gap-2 p-2 rounded-lg border border-line text-xs cursor-pointer"
-                  >
-                    <input
-                      type="checkbox"
-                      className="accent-accent w-4 h-4"
-                      checked={Boolean(drawer.config[k])}
-                      onChange={(e) => setCfg(k, e.target.checked)}
-                    />
-                    {label}
-                  </label>
+                  <div key={k} className="p-2.5 rounded-xl border border-line bg-surface-2/35">
+                    <Switch checked={Boolean(drawer.config[k])} label={label} onChange={(next) => setCfg(k, next)} />
+                  </div>
                 ))}
               </div>
             </div>
@@ -732,13 +713,99 @@ export function TopWidgetsPage() {
             </div>
           )}
 
+          {drawer.type === 'logo' && (
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <span className="text-xs font-medium text-muted">自定义 Logo 图标（留空使用 Homepage 默认 Logo）</span>
+                <IconPicker value={drawer.config.icon || ''} onChange={(v) => setCfg('icon', v)} fallbackName="HP" />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-muted">点击链接（可选）</span>
+                  <input className="input" value={drawer.config.href || ''} onChange={(e) => setCfg('href', e.target.value)} placeholder="https://..." />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-muted">打开方式</span>
+                  <select className="select" value={drawer.config.target || ''} onChange={(e) => setCfg('target', e.target.value)}>
+                    <option value="">默认</option>
+                    {data.options.targets.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </label>
+              </div>
+            </div>
+          )}
+
+          {drawer.type === 'stocks' && (
+            <div className="space-y-3">
+              {!data.prerequisites?.finnhub && (
+                <div className="text-xs px-3 py-2 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+                  请先在「站点与安全 → 共享 Providers」中配置 Finnhub API Key。
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-muted">缓存（分钟）</span>
+                  <input className="input" type="number" min={1} value={drawer.config.cache ?? ''} onChange={(e) => setCfg('cache', e.target.value ? Number(e.target.value) : '')} placeholder="1" />
+                </label>
+                <div className="p-2.5 rounded-xl border border-line bg-surface-2/35 self-end">
+                  <Switch checked={Boolean(drawer.config.color)} label="涨跌颜色" onChange={(next) => setCfg('color', next)} />
+                </div>
+              </div>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-muted">股票代码列表（每行一个，最多 8 个）</span>
+                <textarea
+                  className="textarea font-mono text-xs"
+                  rows={5}
+                  value={Array.isArray(drawer.config.watchlist) ? drawer.config.watchlist.join('\n') : ''}
+                  onChange={(e) =>
+                    setCfg(
+                      'watchlist',
+                      e.target.value
+                        .split('\n')
+                        .map((s) => s.trim())
+                        .filter(Boolean)
+                    )
+                  }
+                  placeholder={'AAPL\nMSFT\nNVDA'}
+                />
+              </label>
+            </div>
+          )}
+
+          {drawer.type === 'customapi' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="sm:col-span-2 block space-y-1">
+                <span className="text-xs font-medium text-muted">API 地址 *</span>
+                <input className="input" required value={drawer.config.url || ''} onChange={(e) => setCfg('url', e.target.value)} placeholder="https://api.example.com/status" />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-muted">显示标签</span>
+                <input className="input" value={drawer.config.label || ''} onChange={(e) => setCfg('label', e.target.value)} />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-muted">HTTP 方法</span>
+                <select className="select" value={drawer.config.method || 'GET'} onChange={(e) => setCfg('method', e.target.value)}>
+                  {['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-muted">刷新间隔（ms）</span>
+                <input className="input" type="number" min={1000} value={drawer.config.refreshInterval ?? ''} onChange={(e) => setCfg('refreshInterval', e.target.value ? Number(e.target.value) : '')} placeholder="10000" />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-muted">点击链接</span>
+                <input className="input" value={drawer.config.href || ''} onChange={(e) => setCfg('href', e.target.value)} />
+              </label>
+            </div>
+          )}
+
           {/* Universal extra YAML block for all other widgets or advanced fields */}
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-muted">
-              {['greeting', 'search', 'datetime', 'resources', 'glances', 'openmeteo', 'openweathermap'].includes(
+              {['greeting', 'search', 'datetime', 'resources', 'glances', 'openmeteo', 'openweathermap', 'logo', 'stocks', 'customapi'].includes(
                 drawer.type
               )
-                ? '额外 YAML 配置（可选）'
+                ? '额外 YAML 配置（可选，如 mappings / headers）'
                 : '组件配置（YAML 映射）'}
             </span>
             <textarea
