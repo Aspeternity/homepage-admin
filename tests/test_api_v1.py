@@ -215,8 +215,22 @@ def test_api_v1_settings_providers_kubernetes_yaml_and_backup_zip_import() -> No
     assert imp.status_code == 200, imp.text
     imp_id = imp.json()["backup_id"]
     assert any(b["id"] == imp_id for b in imp.json()["backups"])
+    assert imp.json()["stats"]["size_bytes"] > 0
+    bdiff = client.get(f"/api/v1/backups/{imp_id}/diff/bookmarks.yaml")
+    assert bdiff.status_code == 200, bdiff.text
+    assert bdiff.json()["ok"] is True
 
     # Audit log readable
     audit = client.get("/api/v1/audit").json()
     assert audit["ok"] is True
     assert len(audit["entries"]) > 0
+
+
+def test_spa_served_when_legacy_ui_disabled(monkeypatch) -> None:
+    monkeypatch.setenv("HOMEPAGE_ADMIN_LEGACY_UI", "0")
+    client = TestClient(app)
+    res = client.get("/compose")
+    assert res.status_code == 200
+    assert '<div id="root"></div>' in res.text
+    assert "Content-Security-Policy" in res.headers
+

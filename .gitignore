@@ -25,3 +25,7 @@ Thumbs.db
 *.zip
 *.tar.gz
 /dist/
+frontend/node_modules/
+frontend/dist/
+app/frontend_dist/
+*.tsbuildinfo

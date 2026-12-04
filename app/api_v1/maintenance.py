@@ -178,8 +178,7 @@ def _format_bytes(size: int) -> str:
 
 def _backups_state() -> dict[str, Any]:
     items = store.list_backups()
-    total_size = sum(int(b.get("size_bytes") or 0) for b in items)
-    protected = sum(1 for b in items if b.get("pinned"))
+    stats = store.backup_stats(items)
     prefs = {
         "limit": store.backup_limit(),
         "default_limit": max(1, min(int(settings.backup_limit), 500)),
@@ -189,10 +188,10 @@ def _backups_state() -> dict[str, Any]:
         "ok": True,
         "backups": items,
         "stats": {
-            "count": len(items),
-            "protected": protected,
-            "size_bytes": total_size,
-            "size_label": _format_bytes(total_size),
+            "count": stats["count"],
+            "protected": stats["protected"],
+            "size_bytes": stats["total_bytes"],
+            "size_label": stats["size_label"],
         },
         "policy": prefs,
         "allowed_files": list(ALLOWED_FILES.keys()),
@@ -244,7 +243,7 @@ async def pin_backup(backup_id: str, payload: BackupPinPayload, request: Request
 @router.get("/backups/{backup_id}/diff/{filename}")
 async def diff_backup_file(backup_id: str, filename: str, _: None = Depends(api_auth)) -> dict[str, Any]:
     def _op() -> dict[str, Any]:
-        backup_text = store.read_backup_file(backup_id, filename)
+        backup_text = store.read_backup_text(backup_id, filename)
         current_text = store.read_text(filename)
         if filename.endswith((".yaml", ".yml")):
             b_data = store.validate_text(filename, backup_text)

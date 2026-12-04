@@ -52,3 +52,4 @@ os.environ["SESSION_SECRET"] = "test-session-secret-that-is-long-enough"
 os.environ["HOMEPAGE_URL"] = "http://homepage.local"
 os.environ["ADMIN_ALLOWED_HOSTS"] = "*"
 os.environ["WIDGET_SCHEMA_AUTO_SYNC"] = "false"
+os.environ.setdefault("HOMEPAGE_ADMIN_LEGACY_UI", "1")

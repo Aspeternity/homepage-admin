@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager, suppress
 import difflib
 import hashlib
 import json
+import os
 import re
 import secrets as stdlib_secrets
 from datetime import datetime, timezone
@@ -15,7 +16,7 @@ from typing import Any
 from urllib.parse import quote, urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
@@ -125,16 +126,59 @@ app.add_middleware(
 if settings.allowed_hosts and settings.allowed_hosts != ("*",):
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.allowed_hosts))
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+FRONTEND_DIST = BASE_DIR / "frontend_dist"
+if (FRONTEND_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="frontend-assets")
 app.include_router(api_v1_router)
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 docker_discovery = DockerDiscoveryClient(settings.docker_discovery_url)
 proxmox_discovery = ProxmoxDiscoveryClient()
 
+_SPA_PREFIXES = (
+    "/compose",
+    "/services",
+    "/bookmarks",
+    "/widgets",
+    "/widget-center",
+    "/widget-schema",
+    "/settings",
+    "/docker",
+    "/proxmox",
+    "/yaml",
+    "/backups",
+    "/compatibility",
+    "/homepage-compatibility",
+    "/audit",
+    "/login",
+    "/setup",
+)
+
+
+def _should_serve_spa(request: Request) -> bool:
+    if request.method != "GET":
+        return False
+    if os.getenv("HOMEPAGE_ADMIN_LEGACY_UI", "").strip().lower() in {"1", "true", "yes"}:
+        return False
+    index_file = FRONTEND_DIST / "index.html"
+    if not index_file.is_file():
+        return False
+    path = request.url.path
+    if path.startswith(("/api/", "/static/", "/assets/", "/healthz")):
+        return False
+    if path.endswith("/download"):
+        return False
+    return path == "/" or any(path == p or path.startswith(p + "/") for p in _SPA_PREFIXES)
+
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
-    response = await call_next(request)
-    if not request.url.path.startswith(("/static/", "/assets/")):
+    if _should_serve_spa(request):
+        response = FileResponse(FRONTEND_DIST / "index.html")
+    else:
+        response = await call_next(request)
+    if request.url.path.startswith("/assets/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+    elif not request.url.path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Pragma"] = "no-cache"
     response.headers["X-Content-Type-Options"] = "nosniff"

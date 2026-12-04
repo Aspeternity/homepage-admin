@@ -14,3 +14,6 @@ backups
 .vscode
 .idea
 dist
+frontend/node_modules
+frontend/dist
+app/frontend_dist
