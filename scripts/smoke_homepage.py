@@ -88,15 +88,16 @@ def main():
             port = sock.getsockname()[1]
         url = f'http://127.0.0.1:{port}'
         password = secrets.token_urlsafe(24) + '$LITERAL${KEEP}"\\end'
+        token = secrets.token_urlsafe(48)
         compose_env = {
-            'HOMEPAGE_AUTH_ENABLED': 'true',
-            'HOMEPAGE_AUTH_SECRET': secrets.token_urlsafe(48),
-            'HOMEPAGE_AUTH_PASSWORD': password,
             'HOMEPAGE_ALLOWED_HOSTS': f'127.0.0.1:{port}',
+            'HOMEPAGE_AUTH_ENABLED': 'true',
+            'HOMEPAGE_AUTH_SECRET': secrets.token_urlsafe(48).replace('$', '$$'),
+            'HOMEPAGE_EXTERNAL_URL': url,
+            'HOMEPAGE_AUTH_PASSWORD': password.replace('$', '$$'),
             'HOMEPAGE_MCP_ENABLED': 'true',
-            'HOMEPAGE_MCP_TOKEN': secrets.token_urlsafe(48),
+            'HOMEPAGE_MCP_TOKEN': token.replace('$', '$$'),
         }
-        token = compose_env['HOMEPAGE_MCP_TOKEN']
         project = {'services': {'smoke': {'image': image, 'environment': compose_env}}}
         service = project['services']['smoke']
         name = 'homepage-admin-smoke-'+secrets.token_hex(5)
