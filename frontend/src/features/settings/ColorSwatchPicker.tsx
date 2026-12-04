@@ -1,7 +1,9 @@
 import React from 'react';
 import { Check } from 'lucide-react';
+import { cn } from '@/ui';
 
-const COLOR_SWATCHES: Record<string, { hex: string; label: string }> = {
+// Homepage official Tailwind theme color previews (data mapping for Homepage's settings.yaml color option)
+const COLOR_HEX: Record<string, { hex: string; label: string }> = {
   slate: { hex: '#64748b', label: 'Slate' },
   gray: { hex: '#6b7280', label: 'Gray' },
   zinc: { hex: '#71717a', label: 'Zinc' },
@@ -26,28 +28,32 @@ const COLOR_SWATCHES: Record<string, { hex: string; label: string }> = {
   white: { hex: '#f8fafc', label: 'White' },
 };
 
-interface ColorSwatchPickerProps {
+export function ColorSwatchPicker({
+  colors,
+  value,
+  onChange,
+}: {
   colors: string[];
   value: string;
   onChange: (val: string) => void;
-}
-
-export function ColorSwatchPicker({ colors, value, onChange }: ColorSwatchPickerProps) {
+}) {
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 gap-1.5">
       <button
         type="button"
         onClick={() => onChange('')}
-        className={`h-8 px-2.5 rounded-full text-xs font-medium border transition-all ${
+        className={cn(
+          'flex items-center gap-2 h-10 px-3 rounded-xl border text-[14.5px] cursor-pointer transition-colors',
           value === ''
-            ? 'border-accent bg-accent-soft text-accent ring-2 ring-accent/25'
-            : 'border-line bg-surface-2 text-muted hover:text-ink'
-        }`}
+            ? 'border-accent bg-accent-soft text-accent font-medium'
+            : 'border-line bg-raised text-dim hover:text-fg hover:border-line-2'
+        )}
       >
-        默认
+        <span className="size-3.5 rounded-xs border border-dashed border-line-2 bg-sunken shrink-0" />
+        <span className="truncate">默认</span>
       </button>
       {colors.map((c) => {
-        const swatch = COLOR_SWATCHES[c] || { hex: '#6366f1', label: c };
+        const swatch = COLOR_HEX[c] || { hex: '#737373', label: c };
         const active = value === c;
         return (
           <button
@@ -56,18 +62,21 @@ export function ColorSwatchPicker({ colors, value, onChange }: ColorSwatchPicker
             onClick={() => onChange(c)}
             title={swatch.label}
             aria-label={`选择配色 ${swatch.label}`}
-            className={`group relative w-8 h-8 rounded-full border transition-all grid place-items-center ${
+            aria-pressed={active}
+            className={cn(
+              'flex items-center gap-2 h-10 px-3 rounded-xl border text-[14.5px] cursor-pointer transition-colors min-w-0',
               active
-                ? 'scale-110 ring-2 ring-accent ring-offset-2 ring-offset-canvas border-white/60'
-                : 'border-black/15 dark:border-white/15 hover:scale-105'
-            }`}
-            style={{ backgroundColor: swatch.hex }}
-          >
-            {active && (
-              <Check
-                className={`w-3.5 h-3.5 ${c === 'white' || c === 'yellow' || c === 'lime' ? 'text-slate-900' : 'text-white'}`}
-              />
+                ? 'border-accent bg-accent-soft text-fg font-medium'
+                : 'border-line bg-raised text-dim hover:text-fg hover:border-line-2'
             )}
+          >
+            <span
+              className="size-4 rounded-xs border border-line-2 shrink-0 grid place-items-center"
+              style={{ backgroundColor: swatch.hex }}
+            >
+              {active && <Check className="size-3 text-white drop-shadow" strokeWidth={3} />}
+            </span>
+            <span className="font-mono text-[13.5px] truncate">{c}</span>
           </button>
         );
       })}

@@ -12,7 +12,8 @@ from urllib.request import Request, urlopen
 from ruamel.yaml import YAML
 
 from . import __version__
-from .homepage_compat import STABLE_SCHEMA_REF
+
+STABLE_SCHEMA_REF = "v2.9.1"
 
 GITHUB_REPO = "gethomepage/homepage"
 DOCS_API = "https://api.github.com/repos/gethomepage/homepage/contents/docs/widgets/services"

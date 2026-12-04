@@ -25,7 +25,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from app.homepage_compat import STABLE_SCHEMA_REF, compare_versions
+from app.widget_schema_sync import STABLE_SCHEMA_REF
 
 
 def run(*args, **kwargs):
@@ -57,7 +57,8 @@ def main():
     parser.add_argument("--ref", default=STABLE_SCHEMA_REF)
     ref = parser.parse_args().ref
     image = f'ghcr.io/gethomepage/homepage:{ref}'
-    arcane_v3 = compare_versions(ref, '2.9.0') in (0, 1)
+    parts = [int(p) for p in ref.lstrip('vV').split('-')[0].split('.') if p.isdigit()]
+    arcane_v3 = tuple(parts[:3]) >= (2, 9, 0) if len(parts) >= 2 else False
     with tempfile.TemporaryDirectory(prefix='homepage-admin-smoke-') as tmp:
         root = Path(tmp)
         config = root/'config'
@@ -87,17 +88,17 @@ def main():
             port = sock.getsockname()[1]
         url = f'http://127.0.0.1:{port}'
         password = secrets.token_urlsafe(24) + '$LITERAL${KEEP}"\\end'
-        values = {'url':url,'secret':secrets.token_urlsafe(48),'password':password}
-        import playwright
-        node = Path(playwright.__file__).parent/'driver/node'
-        source = "const fs=require('fs');const {generate}=require(process.argv[1]);console.log(JSON.stringify(generate('password',JSON.parse(fs.readFileSync(0,'utf8')),true)));"
-        generated = json.loads(run(str(node),'-e',source,str(ROOT/'app/static/compatibility.js'),input=json.dumps(values)))
-        assert not generated['errors']
-        compose = 'services:\n  smoke:\n    image: '+image+'\n'+''.join('    '+line+'\n' for line in generated['yaml'].splitlines())
-        project = yaml.safe_load(compose)
+        compose_env = {
+            'HOMEPAGE_AUTH_ENABLED': 'true',
+            'HOMEPAGE_AUTH_SECRET': secrets.token_urlsafe(48),
+            'HOMEPAGE_AUTH_PASSWORD': password,
+            'HOMEPAGE_ALLOWED_HOSTS': f'127.0.0.1:{port}',
+            'HOMEPAGE_MCP_ENABLED': 'true',
+            'HOMEPAGE_MCP_TOKEN': secrets.token_urlsafe(48),
+        }
+        token = compose_env['HOMEPAGE_MCP_TOKEN']
+        project = {'services': {'smoke': {'image': image, 'environment': compose_env}}}
         service = project['services']['smoke']
-        token = secrets.token_urlsafe(48)
-        service['environment'].update(HOMEPAGE_MCP_ENABLED='true',HOMEPAGE_MCP_TOKEN=token)
         name = 'homepage-admin-smoke-'+secrets.token_hex(5)
         service.update(container_name=name, user=f'{os.getuid()}:{os.getgid()}', ports=[f'127.0.0.1:{port}:3000'], volumes=[str(config)+':/app/config'], extra_hosts=['host.docker.internal:host-gateway'])
         compose_file = root/'compose.yaml'

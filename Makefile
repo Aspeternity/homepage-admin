@@ -1,6 +1,6 @@
 .PHONY: test run build package
 
-VERSION ?= 0.5.7
+VERSION ?= 0.6.0
 
 test:
 	python -m pytest -q

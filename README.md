@@ -29,17 +29,14 @@ Homepage Admin 与 Homepage **共享同一个配置目录**，直接读取和写
 
 | 模块 | 能力 |
 | --- | --- |
-| 服务管理 | 可视化管理 `services.yaml`，分组、排序、多 Widget、连接测试、保存前 Diff |
-| Widget 中心 | 同步 Homepage 官方 Service Widget Schema，动态生成表单并显示 Schema Diff |
-| 书签管理 | 可视化管理 `bookmarks.yaml`，支持分组与拖拽排序 |
-| 页面设置 | 管理 `settings.yaml` 的主题、背景、Quick Launch、布局等 |
-| 顶部组件 | 管理 `widgets.yaml`，提供 Information Widget 专属表单 |
+| 首页编排 | 统一管理页头组件、导航标签、服务与书签分组、卡片拖拽排序、多 Widget 与连接测试 |
+| 组件模板库 | 同步 Homepage 官方 Service Widget Schema，动态生成表单并显示 Schema Diff |
+| 系统设置 | 管理 `settings.yaml` / `kubernetes.yaml` 的主题、色板、背景、布局与账号安全 |
 | Docker 发现 | 多 Docker 主机、容器发现、导入向导、`server + container` 绑定 |
 | Proxmox 发现 | 多节点聚合、QEMU/LXC 发现、已有服务关联、节点管理 |
-| Homepage 兼容性 | Homepage 2.x 版本检测、v2.1.1 警告、Auth / OIDC / MCP Compose 生成器 |
-| 高级编辑 | 直接编辑 YAML / CSS / JS，并在保存前校验与预览 Diff |
-| 备份中心 | 自动备份、完整快照、保护、ZIP 导出、单文件/整组恢复 |
-| 安全 | Session、CSRF、登录限流、Secret 掩码、原子写入、文件锁、审计日志 |
+| 配置文件 | 内置 CodeMirror 编辑器直接编辑 YAML / CSS / JS，保存前校验与预览 Diff |
+| 备份中心 | 自动备份、完整快照、保护、ZIP 导入导出、单文件/整组恢复 |
+| 安全 | Session、CSRF、登录限流、Secret 掩码、原子写入与文件锁 |
 
 ## 工作方式
 
@@ -58,7 +55,6 @@ Homepage Admin
       ├── /data ────────> Admin 数据
       │                   ├── auth.json（管理员账号 / Session Secret）
       │                   ├── 备份
-      │                   ├── 审计日志
       │                   └── 管理偏好
       │
       └── 可选网络 API ─> Docker / Proxmox 发现
@@ -75,7 +71,7 @@ Homepage Admin
 Homepage Admin 的标准部署只需要 **一个容器、一个 Homepage 配置目录和一个宿主机数据目录**。
 
 > [!IMPORTANT]
-> v0.5.3 起，首次部署**不需要**在 Compose 中填写用户名、密码或 `SESSION_SECRET`。第一次打开网页时会进入初始化页面，由你创建管理员账号。v0.5.4 进一步优化了首次引导页面并默认使用宿主机目录持久化 `/data`；v0.5.5 新增 Homepage 2.x 兼容中心；v0.5.6 完成 v2.8.0 专项适配并重构兼容性页面；v0.5.7 升级至 Homepage v2.9.1 兼容基线并重构可视化分组布局。
+> v0.5.3 起，首次部署**不需要**在 Compose 中填写用户名、密码或 `SESSION_SECRET`。第一次打开网页时会进入初始化页面，由你创建管理员账号。v0.6.0 带来全新的 React 可视化管理后台、一体化首页编排工作台（页头组件 + 连通式导航标签 + 拖拽分组/卡片）、居中配置弹窗以及精简后的配置与备份工具。
 
 ### 1. 创建 `compose.yml`
 
@@ -130,7 +126,7 @@ curl -s http://127.0.0.1:3001/healthz ; echo
 正常返回类似：
 
 ```json
-{"status":"ok","version":"0.5.7"}
+{"status":"ok","version":"0.6.0"}
 ```
 
 ### 3. 第一次打开网页创建账号
@@ -185,7 +181,7 @@ ADMIN_PASSWORD / ADMIN_PASSWORD_HASH
 SESSION_SECRET
 ```
 
-v0.5.7 会继续兼容 v0.5.3 的首次账号机制；从 v0.5.2 或更早版本升级时，第一次启动会把旧账号安全迁移到 `/data/auth.json`：明文密码会转换为 bcrypt 哈希，已有密码哈希直接保留。确认新版本可以正常登录后，即可从 Compose 中删除这些旧认证环境变量。
+v0.6.0 会继续兼容 v0.5.3 的首次账号机制；从 v0.5.2 或更早版本升级时，第一次启动会把旧账号安全迁移到 `/data/auth.json`：明文密码会转换为 bcrypt 哈希，已有密码哈希直接保留。确认新版本可以正常登录后，即可从 Compose 中删除这些旧认证环境变量。
 
 原来的 `/data` **必须继续挂载**，否则账号、Session Secret、备份与 Admin 设置不会持久化。
 
@@ -405,7 +401,7 @@ docker compose up -d
 也可以固定版本：
 
 ```yaml
-image: ghcr.io/aspeternity/homepage-admin:0.5.7
+image: ghcr.io/aspeternity/homepage-admin:0.6.0
 ```
 
 版本变化请查看 [`CHANGELOG.md`](CHANGELOG.md)。

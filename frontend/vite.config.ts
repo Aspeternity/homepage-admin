@@ -16,16 +16,29 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          vendor: ['react', 'react-dom', 'react-router-dom', 'lucide-react'],
-          dnd: ['@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],
-          codemirror: [
-            '@uiw/react-codemirror',
-            '@codemirror/lang-yaml',
-            '@codemirror/lang-css',
-            '@codemirror/lang-javascript',
-            '@codemirror/theme-one-dark',
-          ],
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (
+            id.includes('@codemirror') ||
+            id.includes('@lezer') ||
+            id.includes('@uiw/react-codemirror') ||
+            id.includes('/codemirror/') ||
+            id.includes('\\codemirror\\')
+          ) {
+            return 'codemirror';
+          }
+          if (id.includes('@dnd-kit')) {
+            return 'dnd';
+          }
+          if (
+            id.includes('react-dom') ||
+            id.includes('react-router') ||
+            id.includes('lucide-react') ||
+            id.includes('scheduler') ||
+            /[\\/]react[\\/]/.test(id)
+          ) {
+            return 'vendor';
+          }
         },
       },
     },

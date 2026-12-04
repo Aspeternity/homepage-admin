@@ -24,12 +24,11 @@ def browser_server(tmp_path_factory):
     shutil.copytree(ROOT / 'example-config', root / 'config')
     data = root / 'data'
     data.mkdir()
-    (data / 'admin-settings.json').write_text(json.dumps({'homepage_compatibility': {'version_override': '2.8.0'}}))
     password = secrets.token_urlsafe(32)
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0))
         port = sock.getsockname()[1]
-    env = {**os.environ, 'HOMEPAGE_CONFIG_DIR':str(root/'config'),'ADMIN_DATA_DIR':str(data),'ADMIN_USERNAME':'browser-test','ADMIN_PASSWORD':password,'ADMIN_PASSWORD_HASH':'','SESSION_SECRET':secrets.token_urlsafe(48),'WIDGET_SCHEMA_AUTO_SYNC':'false','ADMIN_ALLOWED_HOSTS':'localhost,127.0.0.1'}
+    env = {**os.environ, 'HOMEPAGE_ADMIN_LEGACY_UI':'1','HOMEPAGE_CONFIG_DIR':str(root/'config'),'ADMIN_DATA_DIR':str(data),'ADMIN_USERNAME':'browser-test','ADMIN_PASSWORD':password,'ADMIN_PASSWORD_HASH':'','SESSION_SECRET':secrets.token_urlsafe(48),'WIDGET_SCHEMA_AUTO_SYNC':'false','ADMIN_ALLOWED_HOSTS':'localhost,127.0.0.1'}
     # Test-process-only clock; production middleware and expiry rules are unchanged.
     bootstrap = '''import sys,time
 from itsdangerous import TimestampSigner
@@ -77,52 +76,6 @@ def page(browser,browser_server):
     yield page
     assert errors == []
     context.close()
-
-
-def test_compatibility_tabs_forms_and_responsive_layout(page,browser_server):
-    url,_,_ = browser_server
-    page.goto(url+'/homepage-compatibility')
-    with page.expect_navigation(wait_until='networkidle',timeout=30000):
-        page.locator('[data-compat-check]').first.click()
-    assert page.locator('.compat-status-label').inner_text() == '已检查'
-    page.locator('[data-compat-tab=assistant]').click()
-    page.locator('[data-compat-secret]').fill('x'*40)
-    page.locator('[data-compat-password]').fill('literal$PASSWORD')
-    assert 'literal' not in page.locator('[data-compat-output]').inner_text()
-    page.locator('[data-compat-reveal]').click()
-    assert 'literal$$PASSWORD' in page.locator('[data-compat-output]').inner_text()
-    page.locator('[data-compat-mode]').select_option('oidc')
-    page.locator('[data-compat-oidc-auto]').check()
-    assert 'HOMEPAGE_OIDC_AUTO_LOGIN' in page.locator('[data-compat-output]').inner_text()
-    assert '/api/auth/callback/homepage-oidc' in page.locator('[data-compat-endpoint]').inner_text()
-    page.locator('[data-compat-mode]').select_option('mcp')
-    page.locator('[data-compat-generate=token]').click()
-    assert len(page.locator('[data-compat-token]').input_value()) >= 32
-    assert not page.locator('[data-compat-mcp-write]').is_checked()
-    page.locator('[data-compat-external-url]').fill('bad-url')
-    assert page.locator('[data-compat-copy]').is_disabled()
-    page.locator('[data-compat-external-url]').fill('https://homepage.example.com')
-    assert page.locator('[data-compat-copy]').is_enabled()
-    page.locator('[data-compat-tab=overview]').click()
-    page.locator('[data-compat-detection-toggle]').click()
-    assert page.locator('#compat-detection').is_visible()
-    for theme in ('light','dark'):
-        page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
-        for width in (1440,768,390,320):
-            page.set_viewport_size({'width':width,'height':1000})
-            for tab in ('overview','upgrade','assistant'):
-                page.locator(f'[data-compat-tab={tab}]').click()
-                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),f'{theme} {width} {tab}'
-    page.locator('[data-compat-tab=overview]').click()
-    output=os.getenv('HOMEPAGE_SCREENSHOT_DIR')
-    if output:
-        Path(output).mkdir(parents=True,exist_ok=True)
-        page.set_viewport_size({'width':1440,'height':1000})
-        page.evaluate("document.documentElement.dataset.theme='light'")
-        page.locator('[data-compat-detection-toggle]').click()
-        page.screenshot(path=str(Path(output)/'homepage-compatibility-light.png'),full_page=True,animations='disabled')
-        page.evaluate("document.documentElement.dataset.theme='dark'")
-        page.screenshot(path=str(Path(output)/'homepage-compatibility-dark.png'),full_page=True,animations='disabled')
 
 
 def test_compose_service_bookmark_and_layout(page, browser_server):

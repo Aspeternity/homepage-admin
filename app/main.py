@@ -63,14 +63,6 @@ from .widget_catalog import (
     widget_schema_sync_job_status,
 )
 from .widget_tester import WidgetTestError, test_widget
-from .homepage_compat import (
-    SUPPORTED_THROUGH as HOMEPAGE_SUPPORTED_THROUGH,
-    compatibility_summary,
-    detect_homepage_version_from_hosts,
-    latest_homepage_release,
-    schema_ref_for_version,
-)
-from .compatibility_checks import inspect_configuration
 from .widget_schema_sync import display_fields_for_config
 from .info_widget_catalog import (
     INFO_WIDGET_BY_ID,
@@ -146,9 +138,6 @@ _SPA_PREFIXES = (
     "/proxmox",
     "/yaml",
     "/backups",
-    "/compatibility",
-    "/homepage-compatibility",
-    "/audit",
     "/login",
     "/setup",
 )
@@ -1953,91 +1942,6 @@ def _service_choices() -> list[dict[str, Any]]:
                 continue
             choices.append({"group_index": gi, "item_index": ii, "group": group_name, "name": name, "details": details})
     return choices
-
-
-@app.get("/homepage-compatibility", response_class=HTMLResponse)
-def homepage_compatibility_page(request: Request, _: None = Depends(auth_guard)) -> HTMLResponse:
-    prefs = store.homepage_compatibility_preferences()
-    report = store.homepage_compatibility_check()
-    auto_detection = report.get("detection") or {}
-    latest = report.get("latest") or {}
-    current_version = str(prefs.get("version_override") or auto_detection.get("version") or "")
-    summary = compatibility_summary(current_version, latest.get("version"))
-    return templates.TemplateResponse(
-        request,
-        "compatibility.html",
-        context(
-            request,
-            "compatibility",
-            prefs=prefs,
-            auto_detection=auto_detection,
-            detection_targets=[f"{item['host']}/{item['container']}" for item in auto_detection.get("candidates", [])],
-            latest=latest,
-            compatibility=summary,
-            supported_through=HOMEPAGE_SUPPORTED_THROUGH,
-            report=report,
-            schema_status=widget_schema_status(),
-            schema_target_ref=schema_ref_for_version(settings.widget_schema_ref, current_version),
-            ok=request.query_params.get("ok"),
-            error=request.query_params.get("error"),
-        ),
-    )
-
-
-def collect_homepage_compatibility_check() -> dict[str, Any]:
-    prefs = store.homepage_compatibility_preferences()
-    previous = store.homepage_compatibility_check()
-    detection = detect_homepage_version_from_hosts(docker_discovery_hosts())
-    target = prefs.get("target")
-    if target:
-        selected = next((item for item in detection.get("candidates", []) if f"{item['host']}/{item['container']}" == target), None)
-        detection.update({key: str(selected.get(key) or "") if selected else "" for key in ("version", "host", "container", "image")})
-        if not selected:
-            detection.setdefault("errors", []).append("指定的 Homepage 容器未发现，请检查主机连接或重新选择。")
-        detection["found"] = bool(selected)
-    latest = latest_homepage_release(timeout=2.5, force=True)
-    if not latest.get("ok") and previous.get("latest", {}).get("ok"):
-        latest = {**previous["latest"], "stale": True, "error": latest.get("error", "在线检查失败")}
-    version = str(prefs.get("version_override") or detection.get("version") or "")
-    configs = {}
-    errors = []
-    for filename in ("services.yaml", "settings.yaml", "widgets.yaml"):
-        try:
-            configs[filename] = store.load(filename)
-        except ConfigError:
-            errors.append(dict(title=f"{filename} 无法解析", detail="请在高级编辑中检查 YAML 格式；本次未改动配置。", level="warning", href=f"/yaml/{filename}", label="检查 YAML"))
-    report = {
-        "checked_at": datetime.now(timezone.utc).isoformat(),
-        "current_version": version,
-        "detection": detection,
-        "latest": latest,
-        "findings": errors + inspect_configuration(configs, version, WIDGET_CATALOG, widget_schema_status()),
-    }
-    store.save_homepage_compatibility_check(report)
-    return report
-
-
-@app.post("/api/homepage-compatibility/check")
-async def homepage_compatibility_check_api(request: Request, _: None = Depends(auth_guard)) -> JSONResponse:
-    verify_csrf(request, request.headers.get("x-csrf-token", ""))
-    report = await asyncio.to_thread(collect_homepage_compatibility_check)
-    return JSONResponse({"ok": True, "checked_at": report["checked_at"]})
-
-
-@app.post("/homepage-compatibility/version")
-async def homepage_compatibility_version_save(request: Request, _: None = Depends(auth_guard)) -> RedirectResponse:
-    form = await request.form()
-    verify_csrf(request, str(form.get("csrf", "")))
-    try:
-        version = "" if form.get("reset") else str(form.get("version", ""))
-        saved = store.set_homepage_version_override(version, actor(request), str(form.get("target", "")))
-        previous = store.homepage_compatibility_check()
-        store.save_homepage_compatibility_check({"latest": previous.get("latest", {}), "detection": {"candidates": previous.get("detection", {}).get("candidates", [])}})
-        if saved.get("version_override"):
-            return redirect("/homepage-compatibility", ok=f"已手动指定 Homepage v{saved['version_override']}。")
-        return redirect("/homepage-compatibility", ok="已恢复自动检测 Homepage 版本。")
-    except ConfigError as exc:
-        return redirect("/homepage-compatibility", error=str(exc))
 
 
 @app.get("/widget-center", response_class=HTMLResponse)

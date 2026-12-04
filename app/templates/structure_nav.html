@@ -18,7 +18,7 @@
 <a class="nav-item {{ 'active' if active == 'settings' }}" href="/settings">{{ icon('sliders') }}站点设置</a>
 {% for title, glyph, links in [
  ('资源发现','globe',[('docker','/docker','Docker 发现'),('proxmox','/proxmox','Proxmox 发现')]),
- ('维护工具','tools',[('compatibility','/homepage-compatibility','Homepage 兼容性'),('widget-schema','/widget-schema','组件目录同步'),('yaml','/yaml/services.yaml','高级编辑'),('backups','/backups','备份中心')])
+ ('维护工具','tools',[('widget-schema','/widget-schema','组件目录同步'),('yaml','/yaml/services.yaml','高级编辑'),('backups','/backups','备份中心')])
 ] %}
 <details class="nav-family" {% if active in links|map(attribute=0)|list %}open{% endif %}>
 <summary class="nav-item">{{ icon(glyph) }}{{ title }}<i>›</i></summary>

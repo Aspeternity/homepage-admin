@@ -54,7 +54,6 @@ class HomepageStore:
         self.data_dir = Path(data_dir or settings.data_dir)
         self.backup_dir = self.data_dir / "backups"
         self.lock_path = self.data_dir / ".write.lock"
-        self.audit_path = self.data_dir / "audit.jsonl"
         self.preferences_path = self.data_dir / "admin-settings.json"
         self.config_dir.mkdir(parents=True, exist_ok=True)
         self.backup_dir.mkdir(parents=True, exist_ok=True)
@@ -221,7 +220,6 @@ class HomepageStore:
                 files=files,
                 note=note,
             )
-            self._audit(actor, f"manual snapshot:{backup_id}", "backups", backup_id)
             return backup_id
 
     def _atomic_write(self, path: Path, text: str) -> None:
@@ -316,8 +314,6 @@ class HomepageStore:
                     except OSError:
                         pass
                 raise
-            for name in written:
-                self._audit(actor, action, name, backup_id)
             self._prune_backups()
             return backup_id
 
@@ -326,44 +322,8 @@ class HomepageStore:
         with self.locked():
             backup_id = self._create_backup(filename, actor=actor, action=action)
             self._atomic_write(self.path(filename), text)
-            self._audit(actor, action, filename, backup_id)
             self._prune_backups()
         return backup_id
-
-    def audit(self, actor: str, action: str, filename: str, backup_id: str | None = None) -> None:
-        with self.locked():
-            self._audit(actor, action, filename, backup_id)
-
-    def list_audit_log(self, limit: int = 200) -> list[dict[str, Any]]:
-        if not self.audit_path.exists():
-            return []
-        try:
-            lines = self.audit_path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            return []
-        rows: list[dict[str, Any]] = []
-        for line in reversed(lines[-max(1, min(limit, 1000)):]):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                item = json.loads(line)
-                if isinstance(item, dict):
-                    rows.append(item)
-            except json.JSONDecodeError:
-                continue
-        return rows
-
-    def _audit(self, actor: str, action: str, filename: str, backup_id: str | None) -> None:
-        row = {
-            "time": datetime.now(timezone.utc).isoformat(),
-            "actor": actor,
-            "action": action,
-            "filename": filename,
-            "backup_id": backup_id,
-        }
-        with self.audit_path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     def _backup_path(self, backup_id: str) -> Path:
         if not backup_id or backup_id != Path(backup_id).name or "/" in backup_id or ".." in backup_id:
@@ -482,7 +442,6 @@ class HomepageStore:
                 note=str(manifest.get("note") or ""),
                 pinned=bool(pinned),
             )
-            self._audit(actor, f"{'pin' if pinned else 'unpin'} backup:{backup_id}", "backups", backup_id)
         return bool(pinned)
 
     def restore(self, backup_id: str, filename: str, actor: str) -> None:
@@ -532,7 +491,6 @@ class HomepageStore:
                 note=note or "通过 ZIP 导入的快照",
                 pinned=True,
             )
-            self._audit(actor, f"import backup zip:{backup_id}", "backups", backup_id)
             return backup_id
 
     def restore_all(self, backup_id: str, actor: str) -> str | None:
@@ -587,8 +545,6 @@ class HomepageStore:
                     except OSError:
                         pass
                 raise
-            for filename in written:
-                self._audit(actor, f"restore-all:{backup_id}", filename, protection_id)
         return protection_id
 
     def delete_backup(self, backup_id: str, actor: str) -> None:
@@ -600,7 +556,6 @@ class HomepageStore:
             if bool(manifest.get("pinned", False)):
                 raise ConfigError("该备份已保护，请先取消保护后再删除。")
             shutil.rmtree(target)
-            self._audit(actor, f"delete backup:{backup_id}", "backups", None)
 
     def delete_all_backups(self, actor: str) -> int:
         with self.locked():
@@ -612,8 +567,6 @@ class HomepageStore:
                     continue
                 shutil.rmtree(directory, ignore_errors=True)
                 deleted += 1
-            if deleted:
-                self._audit(actor, f"delete all unprotected backups:{deleted}", "backups", None)
             return deleted
 
     def _read_preferences(self) -> dict[str, Any]:
@@ -624,50 +577,6 @@ class HomepageStore:
         except (OSError, json.JSONDecodeError):
             return {}
         return payload if isinstance(payload, dict) else {}
-
-    def homepage_compatibility_preferences(self) -> dict[str, Any]:
-        prefs = self._read_preferences()
-        raw = prefs.get("homepage_compatibility")
-        if not isinstance(raw, dict):
-            return {"version_override": "", "target": "", "custom": False}
-        return {
-            "version_override": str(raw.get("version_override") or "").strip(),
-            "target": str(raw.get("target") or "").strip(),
-            "custom": bool(str(raw.get("version_override") or "").strip()),
-        }
-
-    def set_homepage_version_override(self, version: str, actor: str, target: str = "") -> dict[str, Any]:
-        from .homepage_compat import normalize_version
-
-        normalized = normalize_version(version)
-        if version.strip() and not normalized:
-            raise ConfigError("Homepage 版本格式无效，请填写例如 2.2.0。")
-        target = target.strip()
-        if len(target) > 256 or any(c in target for c in "\r\n"):
-            raise ConfigError("检测目标格式无效。")
-        with self.locked():
-            prefs = self._read_preferences()
-            if normalized or target:
-                prefs["homepage_compatibility"] = {"version_override": normalized, "target": target}
-            else:
-                prefs.pop("homepage_compatibility", None)
-            if prefs:
-                self._atomic_write(self.preferences_path, json.dumps(prefs, ensure_ascii=False, indent=2) + "\n")
-            elif self.preferences_path.exists():
-                self.preferences_path.unlink()
-            self._audit(actor, f"set homepage version override:{normalized or 'auto'}", "admin-settings.json", None)
-        return self.homepage_compatibility_preferences()
-
-    def homepage_compatibility_check(self) -> dict[str, Any]:
-        try:
-            result = json.loads((self.data_dir / "homepage-compatibility-check.json").read_text(encoding="utf-8"))
-            return result if isinstance(result, dict) else {}
-        except (OSError, ValueError):
-            return {}
-
-    def save_homepage_compatibility_check(self, result: dict[str, Any]) -> None:
-        with self.locked():
-            self._atomic_write(self.data_dir / "homepage-compatibility-check.json", json.dumps(result, ensure_ascii=False, indent=2) + "\n")
 
     def _widget_schema_sync_defaults(self) -> dict[str, Any]:
         mode = str(getattr(settings, "widget_schema_sync_mode", "interval") or "interval").strip().lower()
@@ -756,7 +665,6 @@ class HomepageStore:
             prefs = self._read_preferences()
             prefs["widget_schema_sync"] = payload
             self._atomic_write(self.preferences_path, json.dumps(prefs, ensure_ascii=False, indent=2) + "\n")
-            self._audit(actor, f"set widget schema sync:{json.dumps(payload, ensure_ascii=False, sort_keys=True)}", "admin-settings.json", None)
         return {**payload, "custom": True}
 
     def reset_widget_schema_sync_preferences(self, actor: str) -> dict[str, Any]:
@@ -767,7 +675,6 @@ class HomepageStore:
                 self._atomic_write(self.preferences_path, json.dumps(prefs, ensure_ascii=False, indent=2) + "\n")
             elif self.preferences_path.exists():
                 self.preferences_path.unlink()
-            self._audit(actor, "reset widget schema sync settings", "admin-settings.json", None)
         return self.widget_schema_sync_preferences()
 
     def _docker_yaml_remote_url(self, server_name: str) -> str:
@@ -892,7 +799,6 @@ class HomepageStore:
                 self._atomic_write(self.preferences_path, json.dumps(prefs, ensure_ascii=False, indent=2) + "\n")
             elif self.preferences_path.exists():
                 self.preferences_path.unlink()
-            self._audit(actor, "migrate legacy docker host settings to metadata-only model", "admin-settings.json", None)
         return True
 
     def save_docker_host_metadata(self, server_name: str, payload: dict[str, Any], actor: str) -> dict[str, str]:
@@ -915,7 +821,6 @@ class HomepageStore:
                 self._atomic_write(self.preferences_path, json.dumps(prefs, ensure_ascii=False, indent=2) + "\n")
             elif self.preferences_path.exists():
                 self.preferences_path.unlink()
-            self._audit(actor, f"save docker host metadata:{server_name}", "admin-settings.json", None)
         return cleaned
 
     def delete_docker_host_metadata(self, server_name: str, actor: str) -> None:
@@ -934,7 +839,6 @@ class HomepageStore:
                 self._atomic_write(self.preferences_path, json.dumps(prefs, ensure_ascii=False, indent=2) + "\n")
             elif self.preferences_path.exists():
                 self.preferences_path.unlink()
-            self._audit(actor, f"delete docker host metadata:{server_name}", "admin-settings.json", None)
 
     # Compatibility helpers for v0.4.0-v0.4.2 callers. They no longer persist
     # duplicate Docker connection data; they synthesize the legacy shape from
@@ -1037,7 +941,6 @@ class HomepageStore:
                 self.preferences_path,
                 json.dumps(prefs, ensure_ascii=False, indent=2) + "\n",
             )
-            self._audit(actor, f"set backup limit:{limit}", "admin-settings.json", None)
             self._prune_backups()
         return limit
 
@@ -1052,7 +955,6 @@ class HomepageStore:
                 )
             elif self.preferences_path.exists():
                 self.preferences_path.unlink()
-            self._audit(actor, "reset backup limit", "admin-settings.json", None)
             self._prune_backups()
         return self.backup_limit()
 

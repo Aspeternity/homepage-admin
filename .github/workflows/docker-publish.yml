@@ -49,10 +49,7 @@ jobs:
           npm run build
 
       - name: Run pytest
-        run: python -m pytest -q
-
-      - name: Check Compose generators
-        run: node tests/compose_generator.cjs
+        run: python -m pytest -q --ignore=tests/test_browser.py
 
   browser:
     name: Browser regression tests
@@ -71,7 +68,7 @@ jobs:
         run: |
           docker pull ghcr.io/gethomepage/homepage:v2.8.0
           python scripts/smoke_homepage.py --ref v2.8.0
-          docker pull "ghcr.io/gethomepage/homepage:$(python -c 'from app.homepage_compat import STABLE_SCHEMA_REF; print(STABLE_SCHEMA_REF)')"
+          docker pull "ghcr.io/gethomepage/homepage:$(python -c 'from app.widget_schema_sync import STABLE_SCHEMA_REF; print(STABLE_SCHEMA_REF)')"
           python scripts/smoke_homepage.py
 
   publish:

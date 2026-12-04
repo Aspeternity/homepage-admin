@@ -42,9 +42,5 @@ class AppSettings:
     def backup_dir(self) -> Path:
         return self.data_dir / "backups"
 
-    @property
-    def audit_log(self) -> Path:
-        return self.data_dir / "audit.jsonl"
-
 
 settings = AppSettings()

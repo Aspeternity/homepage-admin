@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
-import { AlertCircle, CheckCircle2, Info, RotateCcw, X } from 'lucide-react';
+import { CheckCircle2, Info, OctagonAlert, RotateCcw, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { Button, cn } from '@/ui';
 
 export interface ToastItem {
   id: number;
@@ -40,10 +41,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     if (!item.undoBackupId || undoingId !== null) return;
     setUndoingId(item.id);
     try {
-      await apiFetch(`/backups/${encodeURIComponent(item.undoBackupId)}/restore`, {
-        method: 'POST',
-        body: {},
-      });
+      await apiFetch(`/backups/${encodeURIComponent(item.undoBackupId)}/restore`, { method: 'POST', body: {} });
       dismiss(item.id);
       item.onUndoSuccess?.();
       pushToast({ kind: 'success', message: '已撤销刚才的操作并恢复配置。' });
@@ -58,39 +56,45 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <ToastContext.Provider value={{ pushToast }}>
       {children}
       <div
-        className="fixed top-4 right-4 z-[90] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none"
+        className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[100] flex flex-col-reverse items-center gap-2 w-[min(460px,calc(100vw-24px))] pointer-events-none"
         aria-live="polite"
       >
-        {toasts.map((item) => (
-          <div
-            key={item.id}
-            className="pointer-events-auto glass-panel rounded-xl px-3.5 py-2.5 flex items-center gap-2.5 text-sm anim-toast"
-          >
-            {item.kind === 'success' && <CheckCircle2 className="w-4 h-4 text-ok shrink-0" />}
-            {item.kind === 'error' && <AlertCircle className="w-4 h-4 text-danger shrink-0" />}
-            {item.kind === 'info' && <Info className="w-4 h-4 text-accent shrink-0" />}
-            <span className="flex-1 text-ink text-[13px] leading-snug">{item.message}</span>
-            {item.undoBackupId && (
+        {toasts.map((item) => {
+          const Icon = item.kind === 'success' ? CheckCircle2 : item.kind === 'error' ? OctagonAlert : Info;
+          return (
+            <div
+              key={item.id}
+              className="pointer-events-auto w-full flex items-center gap-3 pl-4 pr-2 py-2 min-h-12 rounded-2xl bg-raised border border-line-2 text-fg shadow-overlay animate-rise"
+            >
+              <Icon
+                className={cn(
+                  'size-4 shrink-0',
+                  item.kind === 'success' ? 'text-ok' : item.kind === 'error' ? 'text-bad' : 'text-info'
+                )}
+              />
+              <span className="flex-1 text-[13.5px] leading-snug">{item.message}</span>
+              {item.undoBackupId && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon={RotateCcw}
+                  loading={undoingId === item.id}
+                  onClick={() => handleUndo(item)}
+                >
+                  撤销
+                </Button>
+              )}
               <button
                 type="button"
-                className="btn btn-sm btn-secondary shrink-0"
-                disabled={undoingId === item.id}
-                onClick={() => handleUndo(item)}
+                onClick={() => dismiss(item.id)}
+                aria-label="关闭通知"
+                className="size-7 grid place-items-center rounded-lg text-faint hover:text-fg hover:bg-hover cursor-pointer"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                {undoingId === item.id ? '撤销中…' : '撤销'}
+                <X className="size-3.5" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => dismiss(item.id)}
-              className="p-1 rounded-md text-muted hover:text-ink hover:bg-surface-2"
-              aria-label="关闭通知"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        ))}
+            </div>
+          );
+        })}
       </div>
     </ToastContext.Provider>
   );

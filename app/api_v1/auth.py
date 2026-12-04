@@ -5,8 +5,7 @@ from pydantic import BaseModel, Field
 
 from ..auth_store import AuthError, auth_store
 from ..security import ensure_csrf, login_limiter, verify_credentials, verify_csrf
-from ..store import store
-from .deps import api_actor, api_csrf, run_io, session_info
+from .deps import api_csrf, run_io, session_info
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -50,7 +49,6 @@ async def setup_admin(payload: SetupPayload, request: Request) -> dict:
     request.session["username"] = username
     request.session["session_version"] = auth_store.session_version()
     ensure_csrf(request)
-    await run_io(store.audit, username, "setup admin account", "auth.json")
     return {"ok": True, **session_info(request)}
 
 
@@ -99,7 +97,6 @@ async def change_password(payload: ChangePasswordPayload, request: Request, _: N
     request.session["username"] = username
     request.session["session_version"] = next_ver
     ensure_csrf(request)
-    await run_io(store.audit, username, "change credentials", "auth.json")
     return {"ok": True, "message": "账号与密码已更新，其他设备会话已自动失效。", **session_info(request)}
 
 
@@ -107,6 +104,4 @@ async def change_password(payload: ChangePasswordPayload, request: Request, _: N
 async def revoke_sessions(request: Request, _: None = Depends(api_csrf)) -> dict:
     next_ver = await run_io(auth_store.revoke_sessions)
     request.session["session_version"] = next_ver
-    user = api_actor(request)
-    await run_io(store.audit, user, "revoke other sessions", "auth.json")
     return {"ok": True, "message": "已吊销其他设备上的所有登录会话。", **session_info(request)}

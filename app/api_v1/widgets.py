@@ -369,17 +369,15 @@ async def reset_schema_schedule(request: Request, _: None = Depends(api_csrf)) -
 
 
 @router.post("/schema/import")
-async def import_schema(payload: SchemaImportPayload, request: Request, _: None = Depends(api_csrf)) -> dict[str, Any]:
+async def import_schema(payload: SchemaImportPayload, _: None = Depends(api_csrf)) -> dict[str, Any]:
     try:
         status = await run_io(import_widget_schema_json, payload.raw_json)
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc
-    await run_io(store.audit, api_actor(request), "import widget schema json", "widget-schema-cache.json")
     return {"ok": True, "status": status}
 
 
 @router.post("/schema/reset")
-async def reset_schema(request: Request, _: None = Depends(api_csrf)) -> dict[str, Any]:
+async def reset_schema(_: None = Depends(api_csrf)) -> dict[str, Any]:
     status = await run_io(reset_widget_schema_cache)
-    await run_io(store.audit, api_actor(request), "reset widget schema cache", "widget-schema-cache.json")
     return {"ok": True, "status": status}

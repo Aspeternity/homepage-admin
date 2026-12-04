@@ -1,32 +1,39 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ThemeProvider } from '@/context/ThemeContext';
 import { ToastProvider } from '@/context/ToastContext';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
-import { AppShell } from '@/components/AppShell';
+import { ConfirmProvider, LoadingBlock } from '@/ui';
+import { AppShell, BrandMark } from '@/shell/AppShell';
 import { AuthPage } from '@/pages/AuthPage';
-import { StudioPage } from '@/pages/StudioPage';
-import { TopWidgetsPage } from '@/pages/TopWidgetsPage';
-import { WidgetCenterPage } from '@/pages/WidgetCenterPage';
-import { SchemaSyncPage } from '@/pages/SchemaSyncPage';
-import { SettingsPage } from '@/pages/SettingsPage';
-import { DockerPage } from '@/pages/DockerPage';
-import { ProxmoxPage } from '@/pages/ProxmoxPage';
-import { YamlEditorPage } from '@/pages/YamlEditorPage';
-import { BackupsPage } from '@/pages/BackupsPage';
-import { CompatibilityPage } from '@/pages/CompatibilityPage';
-import { AuditLogPage } from '@/pages/AuditLogPage';
+
+const named = <K extends string>(loader: () => Promise<Record<K, React.ComponentType<any>>>, key: K) =>
+  lazy(() => loader().then((m) => ({ default: m[key] })));
+
+const StudioPage = named(() => import('@/pages/StudioPage'), 'StudioPage');
+const WidgetCenterPage = named(() => import('@/pages/WidgetCenterPage'), 'WidgetCenterPage');
+const SchemaSyncPage = named(() => import('@/pages/SchemaSyncPage'), 'SchemaSyncPage');
+const SettingsPage = named(() => import('@/pages/SettingsPage'), 'SettingsPage');
+const DockerPage = named(() => import('@/pages/DockerPage'), 'DockerPage');
+const ProxmoxPage = named(() => import('@/pages/ProxmoxPage'), 'ProxmoxPage');
+const YamlEditorPage = named(() => import('@/pages/YamlEditorPage'), 'YamlEditorPage');
+const BackupsPage = named(() => import('@/pages/BackupsPage'), 'BackupsPage');
+
+function Boot() {
+  return (
+    <div className="min-h-screen grid place-items-center">
+      <div className="flex flex-col items-center gap-4">
+        <BrandMark size={36} />
+        <LoadingBlock label="正在连接 Homepage Admin…" className="py-0" />
+      </div>
+    </div>
+  );
+}
 
 function AppRoutes() {
   const { auth, loading } = useAuth();
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-canvas flex items-center justify-center">
-        <div className="text-sm text-muted">正在加载 Homepage Admin…</div>
-      </div>
-    );
-  }
+  if (loading) return <Boot />;
 
   if (!auth?.configured) {
     return (
@@ -46,28 +53,27 @@ function AppRoutes() {
     );
   }
 
+  const page = (el: React.ReactNode) => <Suspense fallback={<LoadingBlock />}>{el}</Suspense>;
+
   return (
     <Routes>
       <Route element={<AppShell />}>
         <Route path="/" element={<Navigate to="/compose" replace />} />
-        <Route path="/compose" element={<StudioPage />} />
-        <Route path="/compose/tabs" element={<StudioPage />} />
-        <Route path="/services" element={<StudioPage />} />
-        <Route path="/bookmarks" element={<StudioPage />} />
-        <Route path="/widgets" element={<TopWidgetsPage />} />
-        <Route path="/widget-center" element={<WidgetCenterPage />} />
-        <Route path="/widget-schema" element={<SchemaSyncPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="/docker" element={<DockerPage />} />
-        <Route path="/docker/hosts" element={<DockerPage />} />
-        <Route path="/proxmox" element={<ProxmoxPage />} />
-        <Route path="/proxmox/nodes" element={<ProxmoxPage />} />
-        <Route path="/yaml" element={<YamlEditorPage />} />
-        <Route path="/yaml/:filename" element={<YamlEditorPage />} />
-        <Route path="/backups" element={<BackupsPage />} />
-        <Route path="/compatibility" element={<CompatibilityPage />} />
-        <Route path="/homepage-compatibility" element={<CompatibilityPage />} />
-        <Route path="/audit" element={<AuditLogPage />} />
+        <Route path="/compose" element={page(<StudioPage />)} />
+        <Route path="/compose/tabs" element={<Navigate to="/compose" replace />} />
+        <Route path="/services" element={page(<StudioPage />)} />
+        <Route path="/bookmarks" element={page(<StudioPage />)} />
+        <Route path="/widgets" element={<Navigate to="/compose" replace />} />
+        <Route path="/widget-center" element={page(<WidgetCenterPage />)} />
+        <Route path="/widget-schema" element={page(<SchemaSyncPage />)} />
+        <Route path="/settings" element={page(<SettingsPage />)} />
+        <Route path="/docker" element={page(<DockerPage />)} />
+        <Route path="/docker/hosts" element={page(<DockerPage />)} />
+        <Route path="/proxmox" element={page(<ProxmoxPage />)} />
+        <Route path="/proxmox/nodes" element={page(<ProxmoxPage />)} />
+        <Route path="/yaml" element={page(<YamlEditorPage />)} />
+        <Route path="/yaml/:filename" element={page(<YamlEditorPage />)} />
+        <Route path="/backups" element={page(<BackupsPage />)} />
         <Route path="*" element={<Navigate to="/compose" replace />} />
       </Route>
     </Routes>
@@ -78,11 +84,13 @@ export function App() {
   return (
     <ThemeProvider>
       <ToastProvider>
-        <AuthProvider>
-          <BrowserRouter>
-            <AppRoutes />
-          </BrowserRouter>
-        </AuthProvider>
+        <ConfirmProvider>
+          <AuthProvider>
+            <BrowserRouter>
+              <AppRoutes />
+            </BrowserRouter>
+          </AuthProvider>
+        </ConfirmProvider>
       </ToastProvider>
     </ThemeProvider>
   );

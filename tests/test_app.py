@@ -3591,20 +3591,6 @@ def test_v053_unconfigured_instance_redirects_to_setup_and_creates_account(tmp_p
     assert client.get("/services").status_code == 200
 
 
-def test_v055_homepage_compatibility_helpers_and_known_bad_version() -> None:
-    from app.homepage_compat import compatibility_summary, extract_homepage_version_from_container
-
-    assert extract_homepage_version_from_container({
-        "image": "ghcr.io/gethomepage/homepage:latest",
-        "labels": {"org.opencontainers.image.version": "v2.2.0"},
-    }) == "2.2.0"
-    warning = compatibility_summary("2.1.1", "2.2.0")
-    assert warning["capabilities"]["auth"] is True
-    assert warning["capabilities"]["mcp"] is True
-    assert any("YAML" in item["title"] for item in warning["warnings"])
-    assert any("v2.2.0" in item["title"] for item in warning["warnings"])
-
-
 def test_v055_widget_categories_and_homepage_2x_field_overrides() -> None:
     from app.widget_schema_sync import parse_widget_document
     from app.widget_catalog import WIDGET_CATALOG
@@ -3646,57 +3632,6 @@ def test_v055_schema_diff_reports_widget_and_field_changes() -> None:
     jellyfin = next(item for item in diff["changed_widgets"] if item["id"] == "jellyfin")
     assert jellyfin["added_fields"] == ["version"]
     assert jellyfin["allowed_added"] == ["albums"]
-
-
-def test_v055_compatibility_page_and_version_override(monkeypatch) -> None:
-    from app import main as main_module
-
-    monkeypatch.setattr(main_module, "detect_homepage_version_from_hosts", lambda _hosts: {
-        "found": True,
-        "version": "2.1.1",
-        "source": "docker",
-        "host": "docker-node",
-        "container": "homepage",
-        "image": "ghcr.io/gethomepage/homepage:2.1.1",
-        "errors": [],
-        "candidates": [],
-    })
-    monkeypatch.setattr(main_module, "latest_homepage_release", lambda **_kwargs: {
-        "ok": True,
-        "version": "2.2.0",
-        "tag": "v2.2.0",
-        "published_at": "2026-09-02T03:40:51Z",
-        "url": "https://github.com/gethomepage/homepage/releases/tag/v2.2.0",
-        "error": "",
-    })
-
-    prefs = settings.data_dir / "admin-settings.json"
-    original = prefs.read_text(encoding="utf-8") if prefs.exists() else None
-    try:
-        client = TestClient(app)
-        csrf = login(client)
-        checked = client.post("/api/homepage-compatibility/check", headers={"x-csrf-token": csrf})
-        assert checked.status_code == 200
-        page = client.get("/homepage-compatibility")
-        assert page.status_code == 200
-        assert "Homepage 兼容性" in page.text
-        assert "v2.1.1 已知 YAML 解析问题" in page.text
-        assert "配置助手" in page.text
-        assert "OIDC 单点登录" in page.text
-        assert "data-compat-mcp-write" in page.text
-
-        saved = client.post(
-            "/homepage-compatibility/version",
-            data={"csrf": csrf, "version": "2.2.0"},
-            follow_redirects=False,
-        )
-        assert saved.status_code == 303
-        assert store.homepage_compatibility_preferences()["version_override"] == "2.2.0"
-    finally:
-        if original is None:
-            prefs.unlink(missing_ok=True)
-        else:
-            prefs.write_text(original, encoding="utf-8")
 
 
 def test_v055_custom_css_page_shows_homepage_2x_security_warning() -> None:

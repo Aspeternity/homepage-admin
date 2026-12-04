@@ -12,8 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from app.widget_schema_sync import fetch_official_widget_schemas
-from app.homepage_compat import STABLE_SCHEMA_REF
+from app.widget_schema_sync import STABLE_SCHEMA_REF, fetch_official_widget_schemas
 
 
 def main() -> int:

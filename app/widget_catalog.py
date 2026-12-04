@@ -592,11 +592,12 @@ def _apply_catalog(catalog: dict[str, dict[str, Any]], state: dict[str, Any] | N
 
 
 def effective_schema_ref() -> str:
-    from .homepage_compat import schema_ref_for_version
-    prefs = store.homepage_compatibility_preferences()
-    report = store.homepage_compatibility_check()
-    version = prefs.get("version_override") or report.get("current_version", "")
-    return schema_ref_for_version(settings.widget_schema_ref, version)
+    from .widget_schema_sync import STABLE_SCHEMA_REF
+
+    raw = (settings.widget_schema_ref or "auto").strip()
+    if raw and raw.lower() != "auto":
+        return raw
+    return STABLE_SCHEMA_REF
 
 
 def _cache_path():

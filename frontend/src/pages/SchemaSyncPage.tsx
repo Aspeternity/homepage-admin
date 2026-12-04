@@ -1,12 +1,29 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshCw, RotateCcw, Upload } from 'lucide-react';
+import { Clock, Database, RefreshCw, RotateCcw, Upload } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
+import {
+  Button,
+  Callout,
+  Field,
+  Input,
+  LoadingBlock,
+  Page,
+  PageHeader,
+  Panel,
+  Select,
+  Stat,
+  Switch,
+  Textarea,
+  useConfirm,
+} from '@/ui';
 
 export function SchemaSyncPage() {
   const { pushToast } = useToast();
+  const confirm = useConfirm();
   const [state, setState] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [importText, setImportText] = useState('');
   const [schedule, setSchedule] = useState({
     auto_sync: true,
@@ -18,6 +35,7 @@ export function SchemaSyncPage() {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadError('');
     try {
       const res = await apiFetch<any>('/widgets/schema');
       setState(res);
@@ -31,7 +49,9 @@ export function SchemaSyncPage() {
         });
       }
     } catch (err: any) {
-      pushToast({ kind: 'error', message: err?.message || '读取 Schema 状态失败。' });
+      const msg = err?.message || '读取 Schema 状态失败。';
+      setLoadError(msg);
+      pushToast({ kind: 'error', message: msg });
     } finally {
       setLoading(false);
     }
@@ -99,6 +119,13 @@ export function SchemaSyncPage() {
   };
 
   const handleReset = async () => {
+    const ok = await confirm({
+      title: '重置为内置稳定版 Schema？',
+      message: '将清除本地同步或导入的 Schema 缓存，恢复到镜像随附的内置快照。',
+      confirmText: '确认重置',
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       await apiFetch('/widgets/schema/reset', { method: 'POST' });
@@ -111,159 +138,202 @@ export function SchemaSyncPage() {
     }
   };
 
-  if (loading || !state) return <div className="h-48 card animate-pulse bg-surface-2" />;
+  if (loading) {
+    return (
+      <Page>
+        <LoadingBlock label="正在读取 Schema 同步状态…" />
+      </Page>
+    );
+  }
+
+  if (loadError || !state) {
+    return (
+      <Page>
+        <Callout
+          tone="bad"
+          title="读取 Schema 状态失败"
+          action={
+            <Button size="sm" variant="secondary" onClick={load}>
+              重试
+            </Button>
+          }
+        >
+          {loadError}
+        </Callout>
+      </Page>
+    );
+  }
 
   const st = state.status || {};
   const job = state.job || {};
 
+  const logLines = [
+    `source:    ${st.source || 'bundled'}`,
+    `ref:       ${st.ref || '-'}`,
+    `widgets:   ${st.widget_count || 0} (generated_fields: ${st.generated_field_count || 0})`,
+    `synced_at: ${st.synced_at || st.updated_at || '-'}`,
+    `schedule:  ${st.sync_schedule_label || 'disabled'}`,
+    job.message ? `job:       ${job.message} (${job.percent ?? 0}%)` : null,
+    job.error ? `job_error: ${job.error}` : null,
+    st.last_error ? `last_err:  ${st.last_error}` : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
   return (
-    <div className="space-y-5">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-ink">Widget Schema 同步</h1>
-          <p className="text-xs text-muted mt-0.5">
-            从 Homepage 官方仓库自动解析 Service Widget 字段，支持后台定时同步与离线导入
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button type="button" className="btn btn-secondary" disabled={busy} onClick={handleReset}>
-            <RotateCcw className="w-3.5 h-3.5" />
-            恢复内置快照
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={job.running}
-            onClick={startSync}
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${job.running ? 'animate-spin' : ''}`} />
-            {job.running ? `同步中 ${job.percent || 0}%` : '立即在线同步'}
-          </button>
-        </div>
-      </header>
+    <Page width="wide">
+      <PageHeader
+        title="Widget Schema 同步"
+        description="从 Homepage 官方仓库自动解析 Service Widget 字段，支持后台定时同步与离线导入。"
+        actions={
+          <>
+            <Button variant="secondary" icon={RotateCcw} disabled={busy} onClick={handleReset}>
+              重置为内置
+            </Button>
+            <Button variant="primary" icon={RefreshCw} loading={Boolean(job.running)} onClick={startSync}>
+              {job.running ? `同步中 ${job.percent || 0}%` : '立即在线同步'}
+            </Button>
+          </>
+        }
+      />
 
-      {job.running && (
-        <div className="card p-4 space-y-2 border-accent/40">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-ink">{job.message || '正在同步…'}</span>
-            <span className="text-muted">{job.percent || 0}%</span>
-          </div>
-          <div className="h-2 rounded-full bg-surface-2 overflow-hidden">
-            <div
-              className="h-full bg-accent transition-all duration-300"
-              style={{ width: `${Math.max(4, job.percent || 0)}%` }}
-            />
-          </div>
-        </div>
-      )}
-
-      {st.last_error && (
-        <div className="text-xs px-3.5 py-2.5 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25">
-          最近一次同步异常：{st.last_error}（系统已启用指数退避重试，内置缓存仍可正常使用）
-        </div>
-      )}
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {[
-          ['收录组件', `${st.widget_count || 0} 个`],
-          ['自动解析字段', `${st.generated_field_count || 0} 个`],
-          ['当前来源 / Ref', `${st.source || 'bundled'} · ${st.ref || '-'}`],
-          ['同步计划', st.sync_schedule_label || '已关闭'],
-        ].map(([label, val]) => (
-          <div key={label} className="card p-3.5">
-            <div className="text-xs text-muted">{label}</div>
-            <div className="text-base font-semibold text-ink mt-1 truncate">{val}</div>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <form onSubmit={saveSchedule} className="card p-4 space-y-3.5">
-          <h2 className="text-sm font-semibold text-ink">自动同步计划</h2>
-          <label className="flex items-center gap-2 text-xs text-ink cursor-pointer">
-            <input
-              type="checkbox"
-              className="accent-accent w-4 h-4"
-              checked={schedule.auto_sync}
-              onChange={(e) => setSchedule({ ...schedule, auto_sync: e.target.checked })}
-            />
-            启用后台自动同步
-          </label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="text-xs text-muted">模式</span>
-              <select
-                className="select"
-                value={schedule.mode}
-                onChange={(e) => setSchedule({ ...schedule, mode: e.target.value })}
-              >
-                <option value="interval">固定间隔（小时）</option>
-                <option value="daily">每天固定时间</option>
-              </select>
-            </label>
-            {schedule.mode === 'interval' ? (
-              <label className="block space-y-1">
-                <span className="text-xs text-muted">间隔小时（1–720）</span>
-                <input
-                  className="input"
-                  type="number"
-                  min={1}
-                  max={720}
-                  value={schedule.interval_hours}
-                  onChange={(e) => setSchedule({ ...schedule, interval_hours: Number(e.target.value) })}
+      <div className="space-y-5">
+        {job.running && (
+          <Panel className="border-accent/40">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[14.5px]">
+                <span className="font-medium text-fg">{job.message || '正在同步…'}</span>
+                <span className="font-mono text-dim">{job.percent || 0}%</span>
+              </div>
+              <div className="h-1.5 rounded-xs bg-sunken overflow-hidden">
+                <div
+                  className="h-full bg-accent transition-all duration-300"
+                  style={{ width: `${Math.max(4, job.percent || 0)}%` }}
                 />
-              </label>
-            ) : (
-              <>
-                <label className="block space-y-1">
-                  <span className="text-xs text-muted">每天时间 (HH:MM)</span>
-                  <input
-                    className="input"
-                    value={schedule.daily_time}
-                    onChange={(e) => setSchedule({ ...schedule, daily_time: e.target.value })}
-                    placeholder="03:00"
-                  />
-                </label>
-                <label className="sm:col-span-2 block space-y-1">
-                  <span className="text-xs text-muted">IANA 时区</span>
-                  <input
-                    className="input"
-                    value={schedule.timezone}
-                    onChange={(e) => setSchedule({ ...schedule, timezone: e.target.value })}
-                    placeholder="Asia/Shanghai"
-                  />
-                </label>
-              </>
-            )}
-          </div>
-          <div className="flex justify-end">
-            <button type="submit" className="btn btn-primary" disabled={busy}>
-              保存计划
-            </button>
-          </div>
-        </form>
+              </div>
+            </div>
+          </Panel>
+        )}
 
-        <form onSubmit={handleImport} className="card p-4 space-y-3">
-          <h2 className="text-sm font-semibold text-ink">离线导入 Schema JSON</h2>
-          <p className="text-xs text-muted">
-            无法访问 GitHub 时，可粘贴离线生成的 <code>widget-schema-cache.json</code> 内容。
-          </p>
-          <textarea
-            className="textarea font-mono text-xs"
-            rows={6}
-            value={importText}
-            onChange={(e) => setImportText(e.target.value)}
-            placeholder='{"widgets": {...}}'
-            spellCheck={false}
-          />
-          <div className="flex justify-end">
-            <button type="submit" className="btn btn-secondary" disabled={busy || !importText.trim()}>
-              <Upload className="w-3.5 h-3.5" />
-              校验并导入
-            </button>
-          </div>
-        </form>
+        {st.last_error && (
+          <Callout tone="warn" title="最近一次同步异常">
+            {st.last_error}（系统已启用指数退避重试，内置缓存仍可正常使用）
+          </Callout>
+        )}
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <Stat label="当前来源 / Ref" value={st.source || 'bundled'} hint={st.ref || '内置快照'} icon={Database} />
+          <Stat label="收录组件" value={st.widget_count || 0} hint={`自动解析 ${st.generated_field_count || 0} 个字段`} tone="accent" />
+          <Stat label="同步计划" value={st.sync_schedule_label || '已关闭'} icon={Clock} />
+          <Stat label="上次同步时间" value={st.synced_at || st.updated_at || '—'} />
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <Panel
+            title="自动同步计划"
+            description="配置后台定时拉取官方 Homepage 仓库 Schema 的频率"
+            footer={
+              <Button type="submit" form="schema-schedule-form" variant="primary" loading={busy}>
+                保存计划
+              </Button>
+            }
+          >
+            <form id="schema-schedule-form" onSubmit={saveSchedule} className="space-y-4">
+              <div className="p-3.5 rounded-xl border border-line bg-sunken/40">
+                <Switch
+                  checked={schedule.auto_sync}
+                  label="启用后台自动同步"
+                  description="按下方周期在后台更新 Widget Schema 缓存"
+                  onChange={(next) => setSchedule({ ...schedule, auto_sync: next })}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Field label="同步模式" htmlFor="schema-mode">
+                  <Select
+                    id="schema-mode"
+                    value={schedule.mode}
+                    onChange={(e) => setSchedule({ ...schedule, mode: e.target.value })}
+                    options={[
+                      { value: 'interval', label: '固定间隔（小时）' },
+                      { value: 'daily', label: '每天固定时间' },
+                    ]}
+                  />
+                </Field>
+
+                {schedule.mode === 'interval' ? (
+                  <Field label="间隔小时（1–720）" htmlFor="schema-hours">
+                    <Input
+                      id="schema-hours"
+                      mono
+                      type="number"
+                      min={1}
+                      max={720}
+                      value={schedule.interval_hours}
+                      onChange={(e) => setSchedule({ ...schedule, interval_hours: Number(e.target.value) })}
+                    />
+                  </Field>
+                ) : (
+                  <>
+                    <Field label="每天时间 (HH:MM)" htmlFor="schema-time">
+                      <Input
+                        id="schema-time"
+                        mono
+                        value={schedule.daily_time}
+                        onChange={(e) => setSchedule({ ...schedule, daily_time: e.target.value })}
+                        placeholder="03:00"
+                      />
+                    </Field>
+                    <Field label="IANA 时区" htmlFor="schema-tz" className="sm:col-span-2">
+                      <Input
+                        id="schema-tz"
+                        mono
+                        value={schedule.timezone}
+                        onChange={(e) => setSchedule({ ...schedule, timezone: e.target.value })}
+                        placeholder="Asia/Shanghai"
+                      />
+                    </Field>
+                  </>
+                )}
+              </div>
+            </form>
+          </Panel>
+
+          <Panel
+            title="离线导入 Schema JSON"
+            description="无法访问 GitHub 时，可粘贴离线生成的 widget-schema-cache.json 内容"
+            footer={
+              <Button
+                type="submit"
+                form="schema-import-form"
+                variant="secondary"
+                icon={Upload}
+                loading={busy}
+                disabled={!importText.trim()}
+              >
+                校验并导入
+              </Button>
+            }
+          >
+            <form id="schema-import-form" onSubmit={handleImport}>
+              <Textarea
+                mono
+                rows={7}
+                value={importText}
+                onChange={(e) => setImportText(e.target.value)}
+                placeholder='{"widgets": {...}}'
+                spellCheck={false}
+              />
+            </form>
+          </Panel>
+        </div>
+
+        <Panel title="同步状态日志" description="当前 Schema 缓存与最近任务的原始状态">
+          <pre className="rounded-xl bg-sunken border border-line p-4 font-mono text-[14px] text-dim overflow-x-auto leading-relaxed whitespace-pre-wrap">
+            {logLines}
+          </pre>
+        </Panel>
       </div>
-    </div>
+    </Page>
   );
 }

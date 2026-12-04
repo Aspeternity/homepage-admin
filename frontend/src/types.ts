@@ -177,11 +177,3 @@ export interface BackupEntry {
   pinned: boolean;
   legacy?: boolean;
 }
-
-export interface AuditEntry {
-  time: string;
-  actor: string;
-  action: string;
-  filename: string;
-  backup_id: string | null;
-}

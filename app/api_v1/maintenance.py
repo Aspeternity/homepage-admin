@@ -7,20 +7,10 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from ..compatibility_checks import inspect_configuration
-from ..homepage_compat import (
-    SUPPORTED_THROUGH,
-    compatibility_summary,
-    detect_homepage_version_from_hosts,
-    latest_homepage_release,
-    schema_ref_for_version,
-)
 from ..secrets import mask_secrets, restore_masked_secrets
 from ..settings import settings
 from ..store import ALLOWED_FILES, ConfigError, store
-from ..widget_catalog import public_catalog, widget_schema_status
 from .deps import api_actor, api_auth, api_csrf, run_io, unified_diff_text
-from .discovery import _docker_client_for, _docker_servers_map, _list_docker_hosts_state
 
 router = APIRouter(tags=["maintenance"])
 
@@ -52,12 +42,6 @@ class BackupRestorePayload(BaseModel):
     filename: str | None = None
 
 
-class CompatVersionPayload(BaseModel):
-    version: str = ""
-    target: str = ""
-    reset: bool = False
-
-
 # --- YAML Editor ---
 
 @router.get("/yaml")
@@ -83,9 +67,7 @@ async def list_yaml_files(_: None = Depends(api_auth)) -> dict[str, Any]:
 
 
 @router.get("/yaml/{filename}")
-async def get_yaml_file(filename: str, request: Request, reveal: bool = False, _: None = Depends(api_auth)) -> dict[str, Any]:
-    user = api_actor(request)
-
+async def get_yaml_file(filename: str, reveal: bool = False, _: None = Depends(api_auth)) -> dict[str, Any]:
     def _op() -> dict[str, Any]:
         if filename not in ALLOWED_FILES:
             raise ConfigError(f"不支持的文件：{filename}")
@@ -97,8 +79,6 @@ async def get_yaml_file(filename: str, request: Request, reveal: bool = False, _
         else:
             content = store.read_text(filename)
             masked = False
-            if reveal and filename.endswith((".yaml", ".yml")):
-                store.audit(user, "reveal secrets in yaml editor", filename)
         return {
             "ok": True,
             "filename": filename,
@@ -287,94 +267,10 @@ async def delete_all_unprotected(request: Request, _: None = Depends(api_csrf)) 
 
 
 @router.get("/backups/{backup_id}/download")
-async def download_backup(backup_id: str, request: Request, _: None = Depends(api_auth)):
-    user = api_actor(request)
+async def download_backup(backup_id: str, _: None = Depends(api_auth)):
     buffer, filename = await run_io(store.backup_archive, backup_id)
-    await run_io(store.audit, user, f"download backup zip:{backup_id}", "backups", backup_id)
     return StreamingResponse(
         buffer,
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
-
-
-# --- Compatibility ---
-
-def _build_compat_state(run_live_check: bool = False) -> dict[str, Any]:
-    prefs = store.homepage_compatibility_preferences()
-    stored_report = store.homepage_compatibility_check()
-    if run_live_check:
-        hosts_state = _list_docker_hosts_state()["hosts"]
-        servers_map = _docker_servers_map()
-        host_objs = []
-        for h in hosts_state:
-            if h["discoverable"]:
-                client = _docker_client_for(h["effective_url"], servers_map.get(h["server"]))
-                if client:
-                    host_objs.append({"name": h["display_name"], "homepage_server": h["server"], "client": client})
-        auto_det = detect_homepage_version_from_hosts(host_objs, target=prefs.get("target", ""))
-        latest = latest_homepage_release(previous=stored_report.get("latest"))
-        current_ver = prefs.get("version_override") or auto_det.get("version", "")
-        compat = compatibility_summary(current_ver)
-        findings = inspect_configuration(
-            services=store.load("services.yaml"),
-            settings_data=store.load("settings.yaml"),
-            widgets=store.load("widgets.yaml"),
-            custom_css=store.read_text("custom.css"),
-            version=current_ver,
-            catalog=public_catalog(),
-        )
-        report = {
-            "checked_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-            "current_version": current_ver,
-            "auto_detection": auto_det,
-            "latest": latest,
-            "findings": findings,
-        }
-        store.save_homepage_compatibility_check(report)
-    else:
-        report = stored_report
-        auto_det = report.get("auto_detection") or {}
-        latest = report.get("latest") or {}
-        current_ver = prefs.get("version_override") or auto_det.get("version") or report.get("current_version", "")
-        compat = compatibility_summary(current_ver)
-
-    schema_status = widget_schema_status()
-    return {
-        "ok": True,
-        "supported_through": SUPPORTED_THROUGH,
-        "prefs": prefs,
-        "compatibility": compat,
-        "report": report,
-        "auto_detection": auto_det,
-        "latest": latest,
-        "schema_status": schema_status,
-        "schema_target_ref": schema_ref_for_version(settings.widget_schema_ref, compat.get("version", "")),
-        "homepage_url": settings.homepage_url,
-    }
-
-
-@router.get("/compatibility")
-async def get_compatibility(_: None = Depends(api_auth)) -> dict[str, Any]:
-    return await run_io(_build_compat_state, False)
-
-
-@router.post("/compatibility/check")
-async def run_compatibility_check(_: None = Depends(api_csrf)) -> dict[str, Any]:
-    return await run_io(_build_compat_state, True)
-
-
-@router.post("/compatibility/version")
-async def set_compatibility_version(payload: CompatVersionPayload, request: Request, _: None = Depends(api_csrf)) -> dict[str, Any]:
-    user = api_actor(request)
-    version = "" if payload.reset else payload.version.strip()
-    await run_io(store.set_homepage_version_override, version, user, payload.target.strip())
-    return await run_io(_build_compat_state, False)
-
-
-# --- Audit Log ---
-
-@router.get("/audit")
-async def get_audit_log(limit: int = 200, _: None = Depends(api_auth)) -> dict[str, Any]:
-    rows = await run_io(store.list_audit_log, limit)
-    return {"ok": True, "entries": rows}

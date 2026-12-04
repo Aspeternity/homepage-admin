@@ -3,11 +3,20 @@ import { Eye, Plus, Trash2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import type { BookmarkItem, BookmarkLink, StudioGroup, StudioState } from '@/types';
-import { SlideOver } from '@/components/SlideOver';
-import { IconPicker } from '@/components/IconPicker';
-import { DiffModal } from '@/components/DiffModal';
+import {
+  Button,
+  DiffModal,
+  Field,
+  IconButton,
+  IconPicker,
+  Input,
+  SectionTitle,
+  Select,
+  Sheet,
+  Textarea,
+} from '@/ui';
 
-interface BookmarkDrawerProps {
+export interface BookmarkEditorProps {
   open: boolean;
   studio: StudioState;
   groupIndex: number;
@@ -16,14 +25,14 @@ interface BookmarkDrawerProps {
   onClose: () => void;
 }
 
-export function BookmarkDrawer({
+export function BookmarkEditor({
   open,
   studio,
   groupIndex,
   editingItem,
   onSaved,
   onClose,
-}: BookmarkDrawerProps) {
+}: BookmarkEditorProps) {
   const { pushToast } = useToast();
   const bookmarkGroups = studio.groups.filter((g) => g.kind === 'bookmarks') as StudioGroup[];
 
@@ -107,37 +116,38 @@ export function BookmarkDrawer({
 
   return (
     <>
-      <SlideOver
+      <Sheet
         open={open}
-        title={editingItem ? `编辑书签 · ${editingItem.name}` : '新增书签'}
-        subtitle="支持图标选择与多链接书签"
         onClose={onClose}
-        widthClass="max-w-lg"
+        width="sm"
+        eyebrow="bookmarks.yaml"
+        title={editingItem ? `编辑书签 · ${editingItem.name}` : '新增书签'}
+        description="支持图标选择与多链接书签"
         footer={
-          <>
-            <button
-              type="button"
-              className="btn btn-secondary"
+          <div className="w-full flex items-center justify-between gap-2">
+            <Button
+              variant="secondary"
+              icon={Eye}
               disabled={saving || !name.trim() || !href.trim()}
               onClick={() => submit(true)}
             >
-              <Eye className="w-3.5 h-3.5" />
-              预览 Diff
-            </button>
-            <div className="flex items-center gap-2">
-              <button type="button" className="btn btn-secondary" onClick={onClose}>
+              预览变更
+            </Button>
+            <div className="flex items-center gap-2 ml-auto">
+              <Button variant="ghost" onClick={onClose} disabled={saving}>
                 取消
-              </button>
-              <button
+              </Button>
+              <Button
                 type="submit"
                 form="studio-bookmark-form"
-                className="btn btn-primary"
-                disabled={saving || !name.trim() || !href.trim()}
+                variant="primary"
+                loading={saving}
+                disabled={!name.trim() || !href.trim()}
               >
-                {saving ? '保存中…' : '保存书签'}
-              </button>
+                保存书签
+              </Button>
             </div>
-          </>
+          </div>
         }
       >
         <form
@@ -149,142 +159,141 @@ export function BookmarkDrawer({
           className="space-y-4"
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-muted">书签名称 *</span>
-              <input
-                className="input"
+            <Field label="书签名称" required htmlFor="bmk-name">
+              <Input
+                id="bmk-name"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="GitHub"
                 autoFocus
               />
-            </label>
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-muted">所属分组</span>
-              <select
-                className="select"
-                value={targetGroup}
+            </Field>
+            <Field label="所属分组" htmlFor="bmk-group">
+              <Select
+                id="bmk-group"
+                value={String(targetGroup)}
                 onChange={(e) => setTargetGroup(Number(e.target.value))}
-              >
-                {bookmarkGroups.map((g) => (
-                  <option key={g.id} value={g.index}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={bookmarkGroups.map((g) => ({ value: String(g.index), label: g.name }))}
+              />
+            </Field>
           </div>
 
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-muted">访问地址 *</span>
-            <input
-              className="input"
+          <Field label="访问地址" required htmlFor="bmk-href">
+            <Input
+              id="bmk-href"
+              mono
               required
               value={href}
               onChange={(e) => setHref(e.target.value)}
               placeholder="https://github.com"
             />
-          </label>
+          </Field>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-muted">缩写（无图标时显示）</span>
-              <input
-                className="input"
+            <Field label="缩写（无图标时）" htmlFor="bmk-abbr">
+              <Input
+                id="bmk-abbr"
+                mono
                 maxLength={8}
                 value={abbr}
                 onChange={(e) => setAbbr(e.target.value)}
                 placeholder="GH"
               />
-            </label>
-            <div className="sm:col-span-2 space-y-1.5">
-              <span className="text-xs font-medium text-muted">图标（可选）</span>
+            </Field>
+            <Field label="图标（可选）" className="sm:col-span-2">
               <IconPicker value={icon} onChange={setIcon} fallbackName={abbr || name || 'B'} />
-            </div>
+            </Field>
           </div>
 
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-muted">简短说明</span>
-            <input
-              className="input"
+          <Field label="简短说明" htmlFor="bmk-desc">
+            <Input
+              id="bmk-desc"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="留空时 Homepage 显示域名"
             />
-          </label>
+          </Field>
 
-          <div className="space-y-2 pt-1">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-muted">附加链接（多链接书签）</span>
-              <button
-                type="button"
-                className="btn btn-sm btn-secondary"
-                onClick={() =>
-                  setExtraLinks((prev) => [...prev, { href: '', abbr: '', icon: '', description: '' }])
-                }
-              >
-                <Plus className="w-3.5 h-3.5" />
-                添加子链接
-              </button>
-            </div>
-            {extraLinks.map((link, idx) => (
-              <div key={idx} className="card p-3 space-y-2 bg-surface-2/40">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-ink">附加链接 #{idx + 1}</span>
-                  <button
-                    type="button"
-                    className="p-1 text-muted hover:text-danger"
-                    onClick={() => setExtraLinks((prev) => prev.filter((_, i) => i !== idx))}
-                    aria-label="删除附加链接"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <input
-                  className="input h-8 text-xs"
-                  placeholder="https://..."
-                  value={link.href}
-                  onChange={(e) =>
-                    setExtraLinks((prev) =>
-                      prev.map((item, i) => (i === idx ? { ...item, href: e.target.value } : item))
-                    )
+          <div className="pt-2 border-t border-line space-y-2.5">
+            <SectionTitle
+              action={
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  icon={Plus}
+                  onClick={() =>
+                    setExtraLinks((prev) => [...prev, { href: '', abbr: '', icon: '', description: '' }])
                   }
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    className="input h-8 text-xs"
-                    placeholder="缩写 / 图标"
-                    value={link.abbr}
-                    onChange={(e) =>
-                      setExtraLinks((prev) =>
-                        prev.map((item, i) => (i === idx ? { ...item, abbr: e.target.value } : item))
-                      )
-                    }
-                  />
-                  <input
-                    className="input h-8 text-xs"
-                    placeholder="说明"
-                    value={link.description}
-                    onChange={(e) =>
-                      setExtraLinks((prev) =>
-                        prev.map((item, i) =>
-                          i === idx ? { ...item, description: e.target.value } : item
-                        )
-                      )
-                    }
-                  />
-                </div>
+                >
+                  添加子链接
+                </Button>
+              }
+            >
+              附加链接（多链接书签）
+            </SectionTitle>
+
+            {extraLinks.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-line-2 px-3 py-4 text-center text-[13px] text-faint">
+                暂无附加子链接。点击右上角「添加子链接」为一个书签条目附加多个入口。
               </div>
-            ))}
+            ) : (
+              extraLinks.map((link, idx) => (
+                <div key={idx} className="rounded-xl border border-line bg-sunken/40 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[11.5px] text-dim">附加链接 #{idx + 1}</span>
+                    <IconButton
+                      icon={Trash2}
+                      label={`删除附加链接 #${idx + 1}`}
+                      size="xs"
+                      tone="danger"
+                      onClick={() => setExtraLinks((prev) => prev.filter((_, i) => i !== idx))}
+                    />
+                  </div>
+                  <Input
+                    mono
+                    placeholder="https://..."
+                    value={link.href}
+                    onChange={(e) =>
+                      setExtraLinks((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, href: e.target.value } : item))
+                      )
+                    }
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input
+                      placeholder="缩写"
+                      value={link.abbr}
+                      onChange={(e) =>
+                        setExtraLinks((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, abbr: e.target.value } : item))
+                        )
+                      }
+                    />
+                    <Input
+                      placeholder="说明"
+                      value={link.description}
+                      onChange={(e) =>
+                        setExtraLinks((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, description: e.target.value } : item
+                          )
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+              ))
+            )}
           </div>
 
-          <details className="card p-3">
-            <summary className="text-xs font-medium text-muted cursor-pointer select-none">
+          <details className="rounded-xl border border-line bg-sunken/30 p-3">
+            <summary className="text-[12.5px] font-medium text-dim cursor-pointer select-none">
               其他书签 YAML 字段
             </summary>
-            <textarea
-              className="textarea font-mono text-xs mt-2.5"
+            <Textarea
+              mono
+              className="mt-2.5"
               rows={4}
               value={extra}
               onChange={(e) => setExtra(e.target.value)}
@@ -292,7 +301,7 @@ export function BookmarkDrawer({
             />
           </details>
         </form>
-      </SlideOver>
+      </Sheet>
 
       <DiffModal
         open={diffModal.open}

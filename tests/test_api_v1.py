@@ -220,10 +220,9 @@ def test_api_v1_settings_providers_kubernetes_yaml_and_backup_zip_import() -> No
     assert bdiff.status_code == 200, bdiff.text
     assert bdiff.json()["ok"] is True
 
-    # Audit log readable
-    audit = client.get("/api/v1/audit").json()
-    assert audit["ok"] is True
-    assert len(audit["entries"]) > 0
+    # Compatibility and audit endpoints have been removed
+    assert client.get("/api/v1/audit").status_code == 404
+    assert client.get("/api/v1/compatibility").status_code == 404
 
 
 def test_spa_served_when_legacy_ui_disabled(monkeypatch) -> None:

@@ -1,54 +1,93 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Box,
   CheckCircle2,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
-  Search,
   Server,
   Trash2,
   Unlink,
+  Wand2,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
-import { SlideOver } from '@/components/SlideOver';
-import { ServiceIcon } from '@/components/ServiceIcon';
+import {
+  Badge,
+  Button,
+  Callout,
+  Checkbox,
+  EmptyState,
+  Field,
+  IconButton,
+  Input,
+  LoadingBlock,
+  Page,
+  PageHeader,
+  Panel,
+  SearchInput,
+  Select,
+  ServiceIcon,
+  Sheet,
+  StatusDot,
+  Tabs,
+  Toolbar,
+  useConfirm,
+} from '@/ui';
+
+const EMPTY_HOST_FORM = {
+  original_server: '',
+  homepage_server: '',
+  display_name: '',
+  url: '',
+  socket: '',
+  public_host: '',
+  discovery_override: '',
+};
 
 export function DockerPage() {
   const { pushToast } = useToast();
+  const confirm = useConfirm();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  const [tab, setTab] = useState<'containers' | 'hosts'>(
+    location.pathname.endsWith('/hosts') ? 'hosts' : 'containers'
+  );
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
   const [serverFilter, setServerFilter] = useState('all');
   const [showInternal, setShowInternal] = useState(false);
   const [query, setQuery] = useState('');
   const [stateFilter, setStateFilter] = useState<'all' | 'running' | 'stopped'>('all');
   const [addedFilter, setAddedFilter] = useState<'all' | 'unadded' | 'added'>('all');
 
-  const [hostsOpen, setHostsOpen] = useState(false);
-  const [hostForm, setHostForm] = useState({
-    original_server: '',
-    homepage_server: '',
-    display_name: '',
-    url: '',
-    socket: '',
-    public_host: '',
-    discovery_override: '',
-  });
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [hostForm, setHostForm] = useState(EMPTY_HOST_FORM);
   const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [hostTestResults, setHostTestResults] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (location.pathname.endsWith('/hosts')) setTab('hosts');
+  }, [location.pathname]);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const res = await apiFetch<any>(
         `/docker/containers?server=${encodeURIComponent(serverFilter)}&show_internal=${showInternal}`
       );
       setData(res);
     } catch (err: any) {
-      pushToast({ kind: 'error', message: err?.message || '读取 Docker 容器失败。' });
+      const msg = err?.message || '读取 Docker 容器失败。';
+      setLoadError(msg);
+      pushToast({ kind: 'error', message: msg });
     } finally {
       setLoading(false);
     }
@@ -71,21 +110,34 @@ export function DockerPage() {
     });
   }, [data, query, stateFilter, addedFilter]);
 
+  const openNewHost = () => {
+    setHostForm(EMPTY_HOST_FORM);
+    setTestMsg(null);
+    setSheetOpen(true);
+  };
+
+  const openEditHost = (h: any) => {
+    setHostForm({
+      original_server: h.server,
+      homepage_server: h.server,
+      display_name: h.display_name || '',
+      url: h.url || '',
+      socket: h.socket || '',
+      public_host: h.public_host || '',
+      discovery_override: h.discovery_override || '',
+    });
+    setTestMsg(null);
+    setSheetOpen(true);
+  };
+
   const handleSaveHost = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     try {
       await apiFetch('/docker/hosts', { method: 'POST', body: hostForm });
       pushToast({ kind: 'success', message: `Docker 主机「${hostForm.homepage_server}」已保存。` });
-      setHostForm({
-        original_server: '',
-        homepage_server: '',
-        display_name: '',
-        url: '',
-        socket: '',
-        public_host: '',
-        discovery_override: '',
-      });
+      setSheetOpen(false);
+      setHostForm(EMPTY_HOST_FORM);
       setTestMsg(null);
       await load();
     } catch (err: any) {
@@ -95,27 +147,51 @@ export function DockerPage() {
     }
   };
 
-  const handleTestHost = async (payload: { server?: string; url?: string; discovery_override?: string }) => {
+  const handleTestHost = async (
+    payload: { server?: string; url?: string; discovery_override?: string },
+    targetServerKey?: string
+  ) => {
     setBusy(true);
-    setTestMsg(null);
+    if (!targetServerKey) setTestMsg(null);
     try {
       const res = await apiFetch<any>('/docker/hosts/test', { method: 'POST', body: payload });
-      setTestMsg({ ok: true, text: res.message });
+      const msg = { ok: true, text: res.message || '连接成功' };
+      if (targetServerKey) {
+        setHostTestResults((prev) => ({ ...prev, [targetServerKey]: msg }));
+      } else {
+        setTestMsg(msg);
+      }
     } catch (err: any) {
-      setTestMsg({ ok: false, text: err?.message || '连接测试失败。' });
+      const msg = { ok: false, text: err?.message || '连接测试失败。' };
+      if (targetServerKey) {
+        setHostTestResults((prev) => ({ ...prev, [targetServerKey]: msg }));
+      } else {
+        setTestMsg(msg);
+      }
     } finally {
       setBusy(false);
     }
   };
 
-  const handleDeleteHost = async (server: string, clearRefs: boolean) => {
+  const handleDeleteHost = async (h: any) => {
+    const hasRefs = (h.references?.length || 0) > 0;
+    const ok = await confirm({
+      title: `删除 Docker 主机「${h.server}」？`,
+      message: hasRefs
+        ? `当前有 ${h.references.length} 个服务引用此主机，删除时将同步清理引用配置。`
+        : '将从 docker.yaml 中移除该主机配置。',
+      confirmText: '确认删除',
+      danger: true,
+      requireText: hasRefs ? h.server : undefined,
+    });
+    if (!ok) return;
     setBusy(true);
     try {
-      await apiFetch(`/docker/hosts/${encodeURIComponent(server)}`, {
+      await apiFetch(`/docker/hosts/${encodeURIComponent(h.server)}`, {
         method: 'DELETE',
-        body: { clear_references: clearRefs },
+        body: { clear_references: hasRefs },
       });
-      pushToast({ kind: 'success', message: `已删除 Docker 主机「${server}」。` });
+      pushToast({ kind: 'success', message: `已删除 Docker 主机「${h.server}」。` });
       await load();
     } catch (err: any) {
       pushToast({ kind: 'error', message: err?.message || '删除主机失败。' });
@@ -124,7 +200,14 @@ export function DockerPage() {
     }
   };
 
-  const handleUnbind = async (groupIndex: number, itemIndex: number) => {
+  const handleUnbind = async (groupIndex: number, itemIndex: number, containerName: string) => {
+    const ok = await confirm({
+      title: `解除「${containerName}」的容器绑定？`,
+      message: '仅移除该服务卡片上的 Docker 运行状态关联，不会删除服务卡片本身。',
+      confirmText: '解除绑定',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await apiFetch('/docker/unbind', { method: 'POST', body: { group_index: groupIndex, item_index: itemIndex } });
       pushToast({ kind: 'success', message: '已解除 Docker 容器绑定。' });
@@ -135,335 +218,345 @@ export function DockerPage() {
   };
 
   const setupDefault = async () => {
+    setBusy(true);
     try {
       await apiFetch('/docker/setup-default', { method: 'POST' });
       pushToast({ kind: 'success', message: '已创建 local-docker 默认配置。' });
       await load();
     } catch (err: any) {
       pushToast({ kind: 'error', message: err?.message || '创建失败。' });
+    } finally {
+      setBusy(false);
     }
   };
 
   const hosts: any[] = data?.hosts || [];
 
   return (
-    <div className="space-y-5">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-ink">Docker 容器发现</h1>
-          <p className="text-xs text-muted mt-0.5">
-            智能识别 40+ 常见自托管应用图标与 Widget，一键带入首页画布添加服务
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="btn btn-secondary" onClick={() => setHostsOpen(true)}>
-            <Server className="w-3.5 h-3.5" />
-            主机管理 ({hosts.length})
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={load} disabled={loading}>
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            刷新
-          </button>
-        </div>
-      </header>
+    <Page width="wide">
+      <PageHeader
+        title="Docker 容器发现"
+        description="智能识别 40+ 常见自托管应用图标与 Widget，一键带入首页画布添加服务或管理 Docker 主机。"
+        actions={
+          <>
+            <Button variant="secondary" icon={RefreshCw} loading={loading} onClick={load}>
+              刷新
+            </Button>
+            <Button variant="primary" icon={Plus} onClick={openNewHost}>
+              添加主机
+            </Button>
+          </>
+        }
+      />
+
+      {loadError && (
+        <Callout
+          tone="bad"
+          title="读取 Docker 信息失败"
+          className="mb-4"
+          action={
+            <Button size="sm" variant="secondary" onClick={load}>
+              重试
+            </Button>
+          }
+        >
+          {loadError}
+        </Callout>
+      )}
 
       {data?.errors?.length > 0 && (
-        <div className="space-y-1.5">
+        <div className="space-y-2 mb-4">
           {data.errors.map((err: any) => (
-            <div key={err.server} className="text-xs px-3 py-2 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25">
-              <b>{err.name}</b>：{err.error}
-            </div>
+            <Callout key={err.server} tone="warn" title={err.name}>
+              {err.error}
+            </Callout>
           ))}
         </div>
       )}
 
-      {hosts.length === 0 && !loading ? (
-        <div className="card p-10 text-center border-dashed space-y-3">
-          <Box className="w-8 h-8 text-muted mx-auto" />
-          <h2 className="text-base font-semibold text-ink">尚未配置 Docker 主机</h2>
-          <p className="text-xs text-muted">添加一台只读 Docker Socket Proxy 后即可自动发现所有运行中的容器。</p>
-          <div className="flex justify-center gap-2">
-            <button type="button" className="btn btn-primary" onClick={() => setHostsOpen(true)}>
-              <Plus className="w-4 h-4" />
-              添加 Docker 主机
-            </button>
-            <button type="button" className="btn btn-secondary" onClick={setupDefault}>
-              创建 local-docker 默认配置
-            </button>
-          </div>
-        </div>
-      ) : (
-        <>
-          <div className="card p-3 flex flex-wrap items-center gap-2.5">
-            <select
-              className="select w-44 h-8 text-xs"
-              value={serverFilter}
-              onChange={(e) => setServerFilter(e.target.value)}
-            >
-              <option value="all">全部 Docker 主机</option>
-              {hosts.map((h) => (
-                <option key={h.server} value={h.server}>
-                  {h.display_name} ({h.server})
-                </option>
-              ))}
-            </select>
-            <div className="relative flex-1 min-w-[200px]">
-              <Search className="w-3.5 h-3.5 text-subtle absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                className="input pl-8 h-8 text-xs"
+      <Tabs
+        className="mb-5"
+        value={tab}
+        onChange={setTab}
+        items={[
+          { value: 'containers', label: '容器', icon: Box, count: data?.containers?.length ?? 0 },
+          { value: 'hosts', label: '主机', icon: Server, count: hosts.length },
+        ]}
+      />
+
+      {loading && !data ? (
+        <LoadingBlock label="正在扫描 Docker 容器…" />
+      ) : tab === 'containers' ? (
+        hosts.length === 0 ? (
+          <EmptyState
+            icon={Box}
+            title="尚未配置 Docker 主机"
+            description="添加一台只读 Docker Socket Proxy 后即可自动发现所有运行中的容器。"
+            action={
+              <>
+                <Button variant="primary" icon={Plus} onClick={openNewHost}>
+                  添加 Docker 主机
+                </Button>
+                <Button variant="secondary" icon={Wand2} loading={busy} onClick={setupDefault}>
+                  一键配置 local-docker 默认主机
+                </Button>
+              </>
+            }
+          />
+        ) : (
+          <>
+            <Toolbar>
+              <Select
+                className="w-48"
+                value={serverFilter}
+                onChange={(e) => setServerFilter(e.target.value)}
+              >
+                <option value="all">全部 Docker 主机</option>
+                {hosts.map((h) => (
+                  <option key={h.server} value={h.server}>
+                    {h.display_name} ({h.server})
+                  </option>
+                ))}
+              </Select>
+              <SearchInput
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={setQuery}
                 placeholder="搜索容器名、镜像…"
+                className="flex-1 min-w-[200px] max-w-sm"
               />
-            </div>
-            <select
-              className="select w-28 h-8 text-xs"
-              value={stateFilter}
-              onChange={(e) => setStateFilter(e.target.value as any)}
-            >
-              <option value="all">全部状态</option>
-              <option value="running">运行中</option>
-              <option value="stopped">已停止</option>
-            </select>
-            <select
-              className="select w-28 h-8 text-xs"
-              value={addedFilter}
-              onChange={(e) => setAddedFilter(e.target.value as any)}
-            >
-              <option value="all">全部容器</option>
-              <option value="unadded">未添加</option>
-              <option value="added">已添加</option>
-            </select>
-            {data?.hidden_internal_count > 0 && (
-              <label className="flex items-center gap-1.5 text-xs text-muted cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="accent-accent"
+              <Select
+                className="w-28"
+                value={stateFilter}
+                onChange={(e) => setStateFilter(e.target.value as any)}
+                options={[
+                  { value: 'all', label: '全部状态' },
+                  { value: 'running', label: '运行中' },
+                  { value: 'stopped', label: '已停止' },
+                ]}
+              />
+              <Select
+                className="w-28"
+                value={addedFilter}
+                onChange={(e) => setAddedFilter(e.target.value as any)}
+                options={[
+                  { value: 'all', label: '全部容器' },
+                  { value: 'unadded', label: '未添加' },
+                  { value: 'added', label: '已添加' },
+                ]}
+              />
+              {data?.hidden_internal_count > 0 && (
+                <Checkbox
                   checked={showInternal}
-                  onChange={(e) => setShowInternal(e.target.checked)}
+                  onChange={setShowInternal}
+                  label={`系统组件 (${data.hidden_internal_count})`}
                 />
-                系统组件 ({data.hidden_internal_count})
-              </label>
+              )}
+            </Toolbar>
+
+            {containers.length === 0 ? (
+              <EmptyState compact icon={Box} title="没有匹配的容器" description="请尝试调整筛选条件或刷新列表。" />
+            ) : (
+              <Panel padded={false} className="overflow-x-auto">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>容器</th>
+                      <th>镜像</th>
+                      <th>端口</th>
+                      <th>状态</th>
+                      <th>已绑定服务</th>
+                      <th className="text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {containers.map((c) => (
+                      <tr key={`${c.server}-${c.id}`}>
+                        <td>
+                          <div className="flex items-center gap-2.5 min-w-[180px]">
+                            <StatusDot tone={c.state === 'running' ? 'ok' : 'neutral'} />
+                            <ServiceIcon icon={c.suggestion?.icon} name={c.name} size="sm" />
+                            <div className="min-w-0">
+                              <div className="font-mono text-[15px] font-medium text-fg truncate">{c.name}</div>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                <Badge>{c.host_name}</Badge>
+                                {c.suggestion?.widget && (
+                                  <Badge tone="accent" mono>
+                                    {c.suggestion.widget}
+                                  </Badge>
+                                )}
+                                {c.homepage_labeled && <Badge tone="info">Labels</Badge>}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="font-mono text-[14px] text-dim max-w-[280px] truncate" title={c.image}>
+                          {c.image}
+                        </td>
+                        <td>
+                          {c.ports?.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5 max-w-[240px]">
+                              {c.ports.slice(0, 3).map((p: any, i: number) => (
+                                <Badge key={i} mono>
+                                  {p.public ? `${p.public}→` : ''}
+                                  {p.private}/{p.type}
+                                </Badge>
+                              ))}
+                              {c.ports.length > 3 && <Badge mono>+{c.ports.length - 3}</Badge>}
+                            </div>
+                          ) : (
+                            <span className="text-faint text-[14px]">—</span>
+                          )}
+                        </td>
+                        <td>
+                          <div className="text-[14.5px] font-medium text-fg">{c.state}</div>
+                          <div className="text-[13px] text-faint truncate max-w-[160px]">{c.status}</div>
+                        </td>
+                        <td>
+                          {c.configured ? (
+                            <Badge tone="ok" icon={CheckCircle2}>
+                              {c.configured_matches[0]?.group} / {c.configured_matches[0]?.service}
+                            </Badge>
+                          ) : (
+                            <span className="text-[14px] text-faint">未绑定</span>
+                          )}
+                        </td>
+                        <td className="text-right whitespace-nowrap">
+                          {c.configured ? (
+                            <Button
+                              size="xs"
+                              variant="outline-danger"
+                              icon={Unlink}
+                              onClick={() =>
+                                handleUnbind(
+                                  c.configured_matches[0].group_index,
+                                  c.configured_matches[0].item_index,
+                                  c.name
+                                )
+                              }
+                            >
+                              解绑
+                            </Button>
+                          ) : (
+                            <Button
+                              size="xs"
+                              variant="primary"
+                              icon={Plus}
+                              onClick={() =>
+                                navigate('/compose', {
+                                  state: {
+                                    prefillService: {
+                                      name: c.suggestion?.name || c.name,
+                                      href: c.suggestion?.href || '',
+                                      icon: c.suggestion?.icon || '',
+                                      description: c.suggestion?.description || '',
+                                      server: c.server,
+                                      container: c.name,
+                                      widgetType: c.suggestion?.widget || '',
+                                      groupIndex: c.suggestion?.group_index ?? 0,
+                                    },
+                                  },
+                                })
+                              }
+                            >
+                              导入为服务
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </Panel>
             )}
-          </div>
+          </>
+        )
+      ) : (
+        /* Hosts Tab */
+        <div className="space-y-4">
+          <Toolbar>
+            <Button variant="primary" icon={Plus} onClick={openNewHost}>
+              新增 Docker 主机
+            </Button>
+            <Button variant="secondary" icon={Wand2} loading={busy} onClick={setupDefault}>
+              一键配置 local-docker 默认主机
+            </Button>
+          </Toolbar>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            {containers.map((c) => (
-              <article key={`${c.server}-${c.id}`} className="card p-4 flex flex-col justify-between gap-3">
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <ServiceIcon icon={c.suggestion?.icon} name={c.name} size="md" />
-                      <div className="min-w-0">
-                        <h3 className="text-sm font-semibold text-ink truncate">{c.name}</h3>
-                        <p className="text-[11px] text-muted truncate">{c.image}</p>
-                      </div>
+          {hosts.length === 0 ? (
+            <EmptyState
+              icon={Server}
+              title="还没有配置 Docker 主机"
+              description="支持修改名称时自动级联更新 services.yaml 中的引用。"
+              action={
+                <Button variant="primary" icon={Plus} onClick={openNewHost}>
+                  新增 Docker 主机
+                </Button>
+              }
+            />
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {hosts.map((h) => {
+                const tr = hostTestResults[h.server];
+                return (
+                  <Panel
+                    key={h.server}
+                    title={h.display_name || h.server}
+                    description={<span className="font-mono text-[14px]">{h.effective_url || h.socket || '未指定连接串'}</span>}
+                    icon={Server}
+                    actions={
+                      <>
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          icon={Play}
+                          disabled={busy || !h.discoverable}
+                          onClick={() => handleTestHost({ server: h.server }, h.server)}
+                        >
+                          测试
+                        </Button>
+                        <IconButton icon={Pencil} label={`编辑 ${h.server}`} size="sm" onClick={() => openEditHost(h)} />
+                        <IconButton
+                          icon={Trash2}
+                          label={`删除 ${h.server}`}
+                          size="sm"
+                          tone="danger"
+                          disabled={busy}
+                          onClick={() => handleDeleteHost(h)}
+                        />
+                      </>
+                    }
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge mono>{h.server}</Badge>
+                      <Badge>{h.references?.length || 0} 服务引用</Badge>
+                      {h.public_host && <Badge mono>host: {h.public_host}</Badge>}
                     </div>
-                    <span className={`badge ${c.state === 'running' ? 'badge-ok' : ''}`}>
-                      {c.state}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1">
-                    <span className="badge">{c.host_name}</span>
-                    {c.suggestion?.widget && <span className="badge badge-accent">Widget: {c.suggestion.widget}</span>}
-                    {c.homepage_labeled && <span className="badge badge-accent">Labels</span>}
-                    {c.configured && <span className="badge badge-ok">已添加</span>}
-                  </div>
-
-                  <div className="text-xs text-muted">{c.status}</div>
-
-                  {c.ports?.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {c.ports.slice(0, 4).map((p: any, i: number) => (
-                        <code key={i} className="text-[10px] px-1.5 py-0.5 rounded bg-surface-2 text-muted">
-                          {p.public ? `${p.public}→` : ''}{p.private}/{p.type}
-                        </code>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="pt-2.5 border-t border-line flex items-center justify-between gap-2">
-                  {c.configured ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2 w-full">
-                      <span className="text-xs text-ok flex items-center gap-1 truncate">
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        {c.configured_matches[0]?.group} / {c.configured_matches[0]?.service}
-                      </span>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger-outline"
-                        onClick={() =>
-                          handleUnbind(
-                            c.configured_matches[0].group_index,
-                            c.configured_matches[0].item_index
-                          )
-                        }
-                      >
-                        <Unlink className="w-3 h-3" />
-                        解绑
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary w-full"
-                      onClick={() =>
-                        navigate('/compose', {
-                          state: {
-                            prefillService: {
-                              name: c.suggestion?.name || c.name,
-                              href: c.suggestion?.href || '',
-                              icon: c.suggestion?.icon || '',
-                              description: c.suggestion?.description || '',
-                              server: c.server,
-                              container: c.name,
-                              widgetType: c.suggestion?.widget || '',
-                              groupIndex: c.suggestion?.group_index ?? 0,
-                            },
-                          },
-                        })
-                      }
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      导入到首页画布
-                    </button>
-                  )}
-                </div>
-              </article>
-            ))}
-          </div>
-        </>
-      )}
-
-      {/* Docker Hosts SlideOver */}
-      <SlideOver
-        open={hostsOpen}
-        title="Docker 主机管理（docker.yaml）"
-        subtitle="支持修改名称时自动级联更新 services.yaml 中的引用"
-        onClose={() => setHostsOpen(false)}
-        widthClass="max-w-xl"
-      >
-        <div className="space-y-3">
-          {hosts.map((h) => (
-            <div key={h.server} className="card p-3.5 flex items-center justify-between gap-2 bg-surface-2/30">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <strong className="text-sm text-ink">{h.display_name}</strong>
-                  <code className="text-[11px] text-muted">{h.server}</code>
-                  <span className="badge">{h.references.length} 服务引用</span>
-                </div>
-                <div className="text-xs text-muted truncate mt-0.5">{h.effective_url || h.socket}</div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary"
-                  disabled={busy || !h.discoverable}
-                  onClick={() => handleTestHost({ server: h.server })}
-                >
-                  <Play className="w-3 h-3" />
-                  测试
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary"
-                  onClick={() =>
-                    setHostForm({
-                      original_server: h.server,
-                      homepage_server: h.server,
-                      display_name: h.display_name,
-                      url: h.url,
-                      socket: h.socket,
-                      public_host: h.public_host,
-                      discovery_override: h.discovery_override,
-                    })
-                  }
-                >
-                  编辑
-                </button>
-                <button
-                  type="button"
-                  className="p-1.5 rounded text-muted hover:text-danger"
-                  disabled={busy}
-                  onClick={() => handleDeleteHost(h.server, h.references.length > 0)}
-                  title="删除主机"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <form onSubmit={handleSaveHost} className="card p-4 space-y-3 border-accent/30">
-          <h3 className="text-sm font-semibold text-ink">
-            {hostForm.original_server ? `编辑主机 · ${hostForm.original_server}` : '新增 Docker 主机'}
-          </h3>
-          {testMsg && (
-            <div
-              className={`text-xs px-3 py-2 rounded-lg border ${
-                testMsg.ok
-                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25'
-                  : 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/25'
-              }`}
-            >
-              {testMsg.text}
+                    {tr && (
+                      <Callout tone={tr.ok ? 'ok' : 'bad'} className="mt-3">
+                        {tr.text}
+                      </Callout>
+                    )}
+                  </Panel>
+                );
+              })}
             </div>
           )}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="text-xs text-muted">docker.yaml 名称 *</span>
-              <input
-                className="input"
-                required
-                value={hostForm.homepage_server}
-                onChange={(e) => setHostForm({ ...hostForm, homepage_server: e.target.value })}
-                placeholder="my-docker"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs text-muted">显示名称（可选）</span>
-              <input
-                className="input"
-                value={hostForm.display_name}
-                onChange={(e) => setHostForm({ ...hostForm, display_name: e.target.value })}
-                placeholder="主服务器 Docker"
-              />
-            </label>
-            <label className="sm:col-span-2 block space-y-1">
-              <span className="text-xs text-muted">Docker Socket Proxy URL</span>
-              <input
-                className="input"
-                value={hostForm.url}
-                onChange={(e) => setHostForm({ ...hostForm, url: e.target.value })}
-                placeholder="http://192.0.2.10:2375"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs text-muted">访问主机 IP/域名（用于导入建议）</span>
-              <input
-                className="input"
-                value={hostForm.public_host}
-                onChange={(e) => setHostForm({ ...hostForm, public_host: e.target.value })}
-                placeholder="192.0.2.10"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs text-muted">Admin 发现覆盖 URL（可选）</span>
-              <input
-                className="input"
-                value={hostForm.discovery_override}
-                onChange={(e) => setHostForm({ ...hostForm, discovery_override: e.target.value })}
-                placeholder="留空则直接使用上方 URL"
-              />
-            </label>
-          </div>
-          <div className="flex items-center justify-between pt-1">
-            <button
-              type="button"
-              className="btn btn-secondary"
+        </div>
+      )}
+
+      {/* Host Create / Edit Sheet */}
+      <Sheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        width="sm"
+        eyebrow="docker.yaml"
+        title={hostForm.original_server ? `编辑主机 · ${hostForm.original_server}` : '新增 Docker 主机'}
+        description="支持修改名称时自动级联更新 services.yaml 中的引用"
+        footer={
+          <div className="w-full flex items-center justify-between gap-2">
+            <Button
+              variant="secondary"
+              icon={Play}
               disabled={busy || (!hostForm.url && !hostForm.discovery_override)}
               onClick={() =>
                 handleTestHost({
@@ -473,15 +566,69 @@ export function DockerPage() {
                 })
               }
             >
-              <Play className="w-3.5 h-3.5" />
               测试连接
-            </button>
-            <button type="submit" className="btn btn-primary" disabled={busy}>
-              保存主机
-            </button>
+            </Button>
+            <div className="flex items-center gap-2 ml-auto">
+              <Button variant="ghost" onClick={() => setSheetOpen(false)}>
+                取消
+              </Button>
+              <Button type="submit" form="docker-host-form" variant="primary" loading={busy}>
+                保存主机
+              </Button>
+            </div>
           </div>
+        }
+      >
+        <form id="docker-host-form" onSubmit={handleSaveHost} className="space-y-4">
+          {testMsg && <Callout tone={testMsg.ok ? 'ok' : 'bad'}>{testMsg.text}</Callout>}
+
+          <Field label="docker.yaml 名称" required>
+            <Input
+              mono
+              required
+              value={hostForm.homepage_server}
+              onChange={(e) => setHostForm({ ...hostForm, homepage_server: e.target.value })}
+              placeholder="my-docker"
+              autoFocus
+            />
+          </Field>
+
+          <Field label="显示名称（可选）">
+            <Input
+              value={hostForm.display_name}
+              onChange={(e) => setHostForm({ ...hostForm, display_name: e.target.value })}
+              placeholder="主服务器 Docker"
+            />
+          </Field>
+
+          <Field label="Docker Socket Proxy URL">
+            <Input
+              mono
+              value={hostForm.url}
+              onChange={(e) => setHostForm({ ...hostForm, url: e.target.value })}
+              placeholder="http://192.0.2.10:2375"
+            />
+          </Field>
+
+          <Field label="访问主机 IP/域名" hint="用于导入服务时自动生成推荐访问地址">
+            <Input
+              mono
+              value={hostForm.public_host}
+              onChange={(e) => setHostForm({ ...hostForm, public_host: e.target.value })}
+              placeholder="192.0.2.10"
+            />
+          </Field>
+
+          <Field label="Admin 发现覆盖 URL（可选）" hint="留空则直接使用上方 Proxy URL">
+            <Input
+              mono
+              value={hostForm.discovery_override}
+              onChange={(e) => setHostForm({ ...hostForm, discovery_override: e.target.value })}
+              placeholder="http://socket-proxy:2375"
+            />
+          </Field>
         </form>
-      </SlideOver>
-    </div>
+      </Sheet>
+    </Page>
   );
 }

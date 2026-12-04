@@ -1,32 +1,48 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import CodeMirror from '@uiw/react-codemirror';
-import { yaml } from '@codemirror/lang-yaml';
-import { css } from '@codemirror/lang-css';
-import { javascript } from '@codemirror/lang-javascript';
-import { oneDark } from '@codemirror/theme-one-dark';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff, FileCode2, Save } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
-import { useTheme } from '@/context/ThemeContext';
 import { useToast } from '@/context/ToastContext';
-import { DiffModal } from '@/components/DiffModal';
-import { ConfirmDialog } from '@/components/ConfirmDialog';
+import {
+  Badge,
+  Button,
+  Callout,
+  cn,
+  DiffModal,
+  Kbd,
+  LoadingBlock,
+  Select,
+  StatusDot,
+  useConfirm,
+} from '@/ui';
+import { CodeEditor, type CodeLanguage } from '@/ui/code-editor';
+
+function languageOf(filename: string): CodeLanguage {
+  if (filename.endsWith('.css')) return 'css';
+  if (filename.endsWith('.js')) return 'javascript';
+  if (filename.endsWith('.yaml') || filename.endsWith('.yml')) return 'yaml';
+  return 'text';
+}
 
 export function YamlEditorPage() {
-  const { resolved } = useTheme();
   const { pushToast } = useToast();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const confirm = useConfirm();
+  const navigate = useNavigate();
+  const { filename: routeFilename } = useParams<{ filename?: string }>();
+  const [searchParams] = useSearchParams();
+
+  const initialFile = routeFilename || searchParams.get('file') || 'services.yaml';
 
   const [files, setFiles] = useState<any[]>([]);
-  const [activeFile, setActiveFile] = useState<string>(searchParams.get('file') || 'services.yaml');
+  const [activeFile, setActiveFile] = useState<string>(initialFile);
   const [content, setContent] = useState('');
   const [originalContent, setOriginalContent] = useState('');
   const [revision, setRevision] = useState('');
   const [masked, setMasked] = useState(true);
   const [reveal, setReveal] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [revealConfirm, setRevealConfirm] = useState(false);
   const [diffModal, setDiffModal] = useState<{ open: boolean; diff: string; changed: boolean }>({
     open: false,
     diff: '',
@@ -34,6 +50,14 @@ export function YamlEditorPage() {
   });
 
   const dirty = content !== originalContent;
+
+  // Sync if URL param changes externally
+  useEffect(() => {
+    const paramFile = routeFilename || searchParams.get('file');
+    if (paramFile && paramFile !== activeFile) {
+      setActiveFile(paramFile);
+    }
+  }, [routeFilename, searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadFiles = useCallback(async () => {
     try {
@@ -45,6 +69,7 @@ export function YamlEditorPage() {
   const loadFile = useCallback(
     async (filename: string, showReveal: boolean) => {
       setLoading(true);
+      setLoadError('');
       try {
         const res = await apiFetch<any>(
           `/yaml/${encodeURIComponent(filename)}?reveal=${showReveal ? 'true' : 'false'}`
@@ -56,7 +81,9 @@ export function YamlEditorPage() {
         setMasked(Boolean(res.masked));
         setReveal(showReveal);
       } catch (err: any) {
-        pushToast({ kind: 'error', message: err?.message || `读取 ${filename} 失败。` });
+        const msg = err?.message || `读取 ${filename} 失败。`;
+        setLoadError(msg);
+        pushToast({ kind: 'error', message: msg });
       } finally {
         setLoading(false);
       }
@@ -84,6 +111,7 @@ export function YamlEditorPage() {
   }, [dirty]);
 
   const handlePreviewDiff = useCallback(async () => {
+    if (loading || saving) return;
     setSaving(true);
     try {
       const res = await apiFetch<any>(`/yaml/${encodeURIComponent(activeFile)}/diff`, {
@@ -96,7 +124,7 @@ export function YamlEditorPage() {
     } finally {
       setSaving(false);
     }
-  }, [activeFile, content, masked, pushToast]);
+  }, [activeFile, content, masked, loading, saving, pushToast]);
 
   const handleCommit = async () => {
     setSaving(true);
@@ -134,121 +162,169 @@ export function YamlEditorPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [handlePreviewDiff]);
 
-  const switchFile = (name: string) => {
+  const switchFile = async (name: string) => {
     if (name === activeFile) return;
-    if (dirty && !window.confirm(`当前 ${activeFile} 有未保存修改，确定切换到 ${name}？`)) return;
-    setSearchParams({ file: name }, { replace: true });
+    if (dirty) {
+      const ok = await confirm({
+        title: `放弃 ${activeFile} 的未保存修改？`,
+        message: `当前文件有未保存内容，切换到 ${name} 后这些改动将会丢失。`,
+        confirmText: '放弃并切换',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    navigate(`/yaml/${encodeURIComponent(name)}`, { replace: true });
     setActiveFile(name);
   };
 
-  const extensions = activeFile.endsWith('.css')
-    ? [css()]
-    : activeFile.endsWith('.js')
-      ? [javascript()]
-      : [yaml()];
+  const handleRevealSecrets = async () => {
+    const ok = await confirm({
+      title: '临时显示真实敏感值？',
+      message: `确定明文读取 ${activeFile} 中的密码、Token 和 API Key？请确保周围环境安全。`,
+      confirmText: '显示明文',
+      danger: true,
+    });
+    if (!ok) return;
+    await loadFile(activeFile, true);
+  };
 
-  const isYaml = activeFile.endsWith('.yaml') || activeFile.endsWith('.yml');
+  const lang = languageOf(activeFile);
+  const isYaml = lang === 'yaml';
 
   return (
-    <div className="space-y-4">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-ink">配置文件编辑器</h1>
-          <p className="text-xs text-muted mt-0.5">
-            CodeMirror 语法高亮与行号 · 按 <kbd className="px-1 py-0.5 rounded bg-surface-2 border border-line text-[10px]">Ctrl+S</kbd> 校验并预览变更 · 保存前自动原子备份
-          </p>
+    <div className="h-[calc(100vh-var(--shell-h))] p-5 sm:p-8 min-h-0 overflow-hidden">
+      <div className="h-full max-w-[1800px] mx-auto bg-raised border border-line rounded-2xl shadow-card flex flex-col md:flex-row min-h-0 overflow-hidden">
+      {/* Left 256px File List (Desktop) */}
+      <aside className="hidden md:flex flex-col w-[256px] shrink-0 border-r border-line bg-canvas/45 min-h-0">
+        <div className="px-5 py-4 border-b border-line flex items-center justify-between">
+          <span className="text-[14px] font-semibold text-dim">配置文件</span>
+          <span className="font-mono text-[13px] text-faint">{files.length}</span>
         </div>
-        <div className="flex items-center gap-2">
-          {dirty && <span className="badge badge-warn">未保存</span>}
-          {isYaml &&
-            (reveal ? (
+        <nav className="flex-1 overflow-y-auto p-3 space-y-1" aria-label="配置文件列表">
+          {files.map((f) => {
+            const active = f.name === activeFile;
+            return (
               <button
+                key={f.name}
                 type="button"
-                className="btn btn-secondary"
-                onClick={() => loadFile(activeFile, false)}
+                onClick={() => switchFile(f.name)}
+                className={cn(
+                  'w-full flex items-center gap-2.5 h-11 px-3.5 rounded-xl text-left font-mono text-[15px] cursor-pointer transition-colors',
+                  active ? 'bg-accent-soft text-accent font-semibold' : 'text-dim hover:text-fg hover:bg-hover'
+                )}
               >
-                <EyeOff className="w-3.5 h-3.5" />
-                重新遮挡敏感值
+                <FileCode2 className="size-[18px] shrink-0" />
+                <span className="flex-1 truncate">{f.name}</span>
+                {active && dirty && <StatusDot tone="accent" />}
               </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-danger-outline"
-                onClick={() => setRevealConfirm(true)}
+            );
+          })}
+        </nav>
+        <div className="px-4 py-3 border-t border-line bg-sunken/40 text-[13px] text-faint flex items-center justify-between">
+          <span>预览保存</span>
+          <Kbd>Ctrl S</Kbd>
+        </div>
+      </aside>
+
+      {/* Right Editor Area */}
+      <div className="flex-1 min-w-0 flex flex-col min-h-0 bg-raised">
+        {/* Top Editor Bar */}
+        <header className="shrink-0 px-4 sm:px-6 py-3 border-b border-line bg-raised flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {/* Mobile File Select */}
+            <Select
+              className="md:hidden h-10 w-44 font-mono text-[14.5px]"
+              aria-label="选择配置文件"
+              value={activeFile}
+              onChange={(e) => switchFile(e.target.value)}
+              options={files.map((f) => f.name)}
+            />
+            <span className="hidden md:inline-flex items-center gap-2.5 font-mono text-[16px] font-semibold text-fg">
+              <FileCode2 className="size-5 text-accent" />
+              {activeFile}
+            </span>
+            <Badge mono>{lang.toUpperCase()}</Badge>
+            {dirty && (
+              <Badge tone="warn" dot>
+                未保存
+              </Badge>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isYaml &&
+              (reveal ? (
+                <Button size="sm" variant="secondary" icon={EyeOff} onClick={() => loadFile(activeFile, false)}>
+                  重新遮挡密钥
+                </Button>
+              ) : (
+                <Button size="sm" variant="outline-danger" icon={Eye} onClick={handleRevealSecrets}>
+                  临时显示明文
+                </Button>
+              ))}
+            <Button
+              size="sm"
+              variant="primary"
+              icon={Save}
+              loading={saving}
+              disabled={loading}
+              onClick={handlePreviewDiff}
+            >
+              校验并预览
+            </Button>
+          </div>
+        </header>
+
+        {/* Contextual Security Callouts */}
+        {(activeFile === 'custom.css' || (masked && isYaml) || (reveal && isYaml) || loadError) && (
+          <div className="shrink-0 px-3 sm:px-4 py-2 space-y-2 border-b border-line bg-canvas/50">
+            {loadError && (
+              <Callout
+                tone="bad"
+                action={
+                  <Button size="xs" variant="secondary" onClick={() => loadFile(activeFile, reveal)}>
+                    重试
+                  </Button>
+                }
               >
-                <Eye className="w-3.5 h-3.5" />
-                临时显示明文密钥
-              </button>
-            ))}
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={saving || loading}
-            onClick={handlePreviewDiff}
-          >
-            <Save className="w-3.5 h-3.5" />
-            {saving ? '校验中…' : '校验并保存'}
-          </button>
-        </div>
-      </header>
-
-      {activeFile === 'custom.css' && (
-        <div className="text-xs px-3.5 py-2.5 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25">
-          <strong>Homepage 2.x 安全提示：</strong>启用内置认证后 <code>custom.css</code> 仍在未登录状态公开加载（用于登录页样式），请勿在 CSS 中写入敏感地址或 Token。
-        </div>
-      )}
-
-      {masked && isYaml && (
-        <div className="text-xs px-3.5 py-2 rounded-lg bg-accent-soft/60 text-ink border border-accent/25">
-          敏感字段已自动遮挡为 <code>__HOMEPAGE_ADMIN_SECRET_xxxx__</code>，保存时自动恢复原值且保留键顺序与注释。
-        </div>
-      )}
-
-      {reveal && isYaml && (
-        <div className="text-xs px-3.5 py-2 rounded-lg bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/25">
-          当前正在明文查看敏感凭据（本次操作已记录审计日志），请勿截图或粘贴到公开位置。
-        </div>
-      )}
-
-      {/* File tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-        {files.map((f) => (
-          <button
-            key={f.name}
-            type="button"
-            onClick={() => switchFile(f.name)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
-              activeFile === f.name
-                ? 'bg-accent text-white shadow-xs'
-                : 'bg-surface border border-line text-muted hover:text-ink hover:bg-surface-2'
-            }`}
-          >
-            <FileCode2 className="w-3.5 h-3.5" />
-            {f.name}
-          </button>
-        ))}
-      </div>
-
-      {/* CodeMirror 6 Editor */}
-      <div className="card overflow-hidden border-line-strong">
-        {loading ? (
-          <div className="h-[520px] animate-pulse bg-surface-2" />
-        ) : (
-          <CodeMirror
-            value={content}
-            height="calc(100vh - 300px)"
-            minHeight="420px"
-            theme={resolved === 'dark' ? oneDark : 'light'}
-            extensions={extensions}
-            onChange={(val) => setContent(val)}
-            basicSetup={{
-              lineNumbers: true,
-              foldGutter: true,
-              highlightActiveLine: true,
-              tabSize: 2,
-            }}
-          />
+                {loadError}
+              </Callout>
+            )}
+            {activeFile === 'custom.css' && (
+              <Callout tone="warn">
+                <strong>Homepage 2.x 安全提示：</strong>启用内置认证后 <code>custom.css</code> 仍在未登录状态公开加载，请勿在 CSS 中写入敏感地址或 Token。
+              </Callout>
+            )}
+            {masked && isYaml && (
+              <Callout tone="info">
+                敏感字段已自动遮挡为 <code>__HOMEPAGE_ADMIN_SECRET_xxxx__</code>，保存时自动恢复原值且保留键顺序与注释。
+              </Callout>
+            )}
+            {reveal && isYaml && (
+              <Callout tone="bad">
+                当前正在明文查看敏感凭据，请勿截图或粘贴到公开位置。
+              </Callout>
+            )}
+          </div>
         )}
+
+        {/* Full-Height CodeMirror Editor */}
+        <div className="flex-1 min-h-0 overflow-hidden">
+          {loading ? (
+            <div className="h-full grid place-items-center">
+              <LoadingBlock label={`正在读取 ${activeFile}…`} />
+            </div>
+          ) : (
+            <CodeEditor
+              value={content}
+              onChange={setContent}
+              language={lang}
+              height="100%"
+              className="h-full"
+            />
+          )}
+        </div>
+      </div>
       </div>
 
       <DiffModal
@@ -259,18 +335,6 @@ export function YamlEditorPage() {
         loading={saving}
         onConfirm={handleCommit}
         onClose={() => setDiffModal((prev) => ({ ...prev, open: false }))}
-      />
-
-      <ConfirmDialog
-        open={revealConfirm}
-        title="临时显示真实敏感值？"
-        description={`确定明文读取 ${activeFile} 中的密码、Token 和 API Key？本次查看操作将写入审计日志。`}
-        confirmLabel="显示明文"
-        onConfirm={() => {
-          setRevealConfirm(false);
-          loadFile(activeFile, true);
-        }}
-        onClose={() => setRevealConfirm(false)}
       />
     </div>
   );
