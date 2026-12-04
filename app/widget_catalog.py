@@ -464,7 +464,12 @@ HOMEPAGE_2X_SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
         "notice": "Authentik Widget v2 支持 authorizationsLast24H；该显示字段仅适用于 Widget v2。",
     },
     "arcane": {
-        "notice": "使用 Arcane API Key 时，官方要求至少具备 containers:list、images:list 与 image-updates:read 权限。",
+        "notice": "Arcane 3.x 请在 Homepage v2.9.0+ 上使用 Widget version: 2。旧版 Arcane 默认用 1。",
+        "field_help": {"version": "Arcane 3.x 及以上填 2。旧版留空或填 1。",
+                       "key": "需要 containers:list、images:list；Widget v1 另需 image-updates:read，v2 另需 image-updates:list。"},
+    },
+    "autobrr": {
+        "field_help": {"key": "API Key 需要 Filters、Releases 和 Indexers 的只读权限。"},
     },
 }
 

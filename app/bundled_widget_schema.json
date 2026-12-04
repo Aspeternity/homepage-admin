@@ -2,8 +2,8 @@
   "schema_version": 1,
   "meta": {
     "source": "gethomepage/homepage",
-    "ref": "v2.8.0",
-    "synced_at": "2026-11-14T15:51:06Z",
+    "ref": "v2.9.1",
+    "synced_at": "2026-12-04T00:14:05Z",
     "document_count": 165,
     "widget_count": 171,
     "registry_count": 168,
@@ -104,6 +104,14 @@
           "kind": "secret",
           "required": false,
           "placeholder": "请输入官方文档要求的凭据"
+        },
+        {
+          "name": "version",
+          "label": "版本",
+          "kind": "number",
+          "required": false,
+          "placeholder": "2",
+          "help": "optional, defaults to 1. Use 2 for Arcane v3.0.0 or later"
         }
       ],
       "enhanced": true,
@@ -5296,7 +5304,8 @@
         "leech",
         "download",
         "seed",
-        "upload"
+        "upload",
+        "complete"
       ],
       "fields": [
         {

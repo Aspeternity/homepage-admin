@@ -130,7 +130,7 @@ curl -s http://127.0.0.1:3001/healthz ; echo
 正常返回类似：
 
 ```json
-{"status":"ok","version":"0.5.6"}
+{"status":"ok","version":"0.5.7"}
 ```
 
 ### 3. 第一次打开网页创建账号
@@ -350,7 +350,7 @@ v0.5.5 起，同步完成后还会显示 **Schema Diff**：新增/移除 Widget�
 
 # Homepage 2.x 兼容中心
 
-**Homepage 兼容性** 页面采用“概览 / 升级检查 / 配置助手”布局，当前配置与界面回归基线为 Homepage **v2.8.0**。版本较新、预发布版本和实际配置问题分别显示，超出基线不等于配置不兼容。
+**Homepage 兼容性** 页面采用“概览 / 升级检查 / 配置助手”布局，当前兼容基线为 Homepage **v2.9.1**，并保留 v2.8.0 容器回归。兼容中心分别显示超出基线的版本、预发布版本和当前配置命中的问题。
 
 它不会修改 Homepage 容器，而是提供只读检测与配置辅助：
 
@@ -360,7 +360,7 @@ v0.5.5 起，同步完成后还会显示 **Schema Diff**：新增/移除 Widget�
 - 生成 Password Auth / OIDC Compose 示例，支持 Scope、自动登录、回调地址、Host 校验及字面量 `$` 转义。密钥按需生成，预览默认掩码。
 - 生成 Homepage MCP 只读 / 可写 Compose 示例；MCP 默认只读。
 - 高级编辑 `custom.css` 时提示：Homepage 2.x 开启认证后该文件仍会公开加载，不应包含 Secret。
-- 内置 v2.8.0 稳定版 Widget Schema（源码运行和离线部署均可用）；默认匹配手动 / 已检测运行版本。环境变量 `WIDGET_SCHEMA_REF=dev` 可显式选择开发分支。
+- 内置 v2.9.1 稳定版 Widget Schema。默认匹配手动指定或已检测到的运行版本，源码运行和离线部署均可使用内置目录。环境变量 `WIDGET_SCHEMA_REF=dev` 可显式选择开发分支。
 - Widget Schema 同步后显示字段新增、移除、类型、必填、选项及模式变化；FileFlows 和 Beszel 按版本 / 模式提供显示字段。
 - 页面设置支持 `cardStyle`、`blockStyle`、`font`、`quicklaunch.disabled`；顶部组件支持 Custom API 的认证、请求参数和字段映射。
 - 对 Homepage 2.x 新 Widget / 字段做友好适配，包括 Maintainerr、Sportarr、Syncthing、Duplicati、Pulse、Jellyfin `albums` 与 qBittorrent API Key。
@@ -433,7 +433,7 @@ python -m pytest -q
 pip install -r requirements-browser.txt
 python -m playwright install --with-deps chromium
 python -m pytest tests/test_browser.py -q
-docker pull ghcr.io/gethomepage/homepage:v2.8.0
+docker pull ghcr.io/gethomepage/homepage:v2.9.1
 python scripts/smoke_homepage.py
 ```
 

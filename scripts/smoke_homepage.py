@@ -5,6 +5,7 @@ volumes and the container belong to this test and are removed on completion.
 """
 from __future__ import annotations
 
+import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -24,7 +25,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-IMAGE = 'ghcr.io/gethomepage/homepage:v2.8.0'
+from app.homepage_compat import STABLE_SCHEMA_REF, compare_versions
 
 
 def run(*args, **kwargs):
@@ -33,29 +34,52 @@ def run(*args, **kwargs):
 
 class Backend(BaseHTTPRequestHandler):
     def do_GET(self):
+        responses = {
+            '/count': {'count':42},
+            '/api/agents/0/containers/counts': {'data':{'runningContainers':73,'totalContainers':75,'stoppedContainers':2}},
+            '/api/agents/0/images/counts': {'data':{'totalImages':4}},
+            '/api/agents/0/images/updates/summary': {'data':{'imagesWithUpdates':1}},
+        }
+        if self.path not in responses:
+            self.send_error(404)
+            return
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.end_headers()
-        self.wfile.write(b'{"count":42}')
+        self.wfile.write(json.dumps(responses[self.path]).encode())
 
     def log_message(self, *args):
         pass
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix='homepage-admin-v280-') as tmp:
+    parser = argparse.ArgumentParser(description="Validate Admin-generated configuration against official Homepage")
+    parser.add_argument("--ref", default=STABLE_SCHEMA_REF)
+    ref = parser.parse_args().ref
+    image = f'ghcr.io/gethomepage/homepage:{ref}'
+    arcane_v3 = compare_versions(ref, '2.9.0') in (0, 1)
+    with tempfile.TemporaryDirectory(prefix='homepage-admin-smoke-') as tmp:
         root = Path(tmp)
         config = root/'config'
         shutil.copytree(ROOT/'example-config', config)
         os.environ.update(HOMEPAGE_CONFIG_DIR=str(config), ADMIN_DATA_DIR=str(root/'admin'), WIDGET_SCHEMA_AUTO_SYNC='false')
-        from app.main import _build_settings_change, build_info_widget_config, store
+        from app.main import _build_settings_change, _parse_widget_slot, build_info_widget_config, navigation_icon_script, store
         from starlette.datastructures import FormData
         settings = _build_settings_change(FormData({'title':'Homepage Admin compatibility smoke','language':'zh-Hans','settings_form_version':'3','cardStyle':'hairline','blockStyle':'refined','font':'plexData','quicklaunch_disabled':'on'}))
+        settings['layout'] = {'Smoke':{'tab':'Smoke','tabIcon':'server','style':'row','columns':3,'useGroupColumns':True}}
         store.write_data('settings.yaml', settings, 'smoke', 'generated settings')
-        store.write_data('services.yaml', [{'Smoke':[{'Example':{'href':'http://example.test'}}]}], 'smoke', 'fixture')
+        store.write_data('custom.js', navigation_icon_script(settings), 'smoke', 'install icon helper')
         store.write_data('bookmarks.yaml', [], 'smoke', 'fixture')
         backend = ThreadingHTTPServer(('0.0.0.0',0), Backend)
         threading.Thread(target=backend.serve_forever, daemon=True).start()
+        services = [{'Example':{'href':'http://example.test'}}]
+        if arcane_v3:
+            widget_config = _parse_widget_slot(FormData({
+                'widgets_0_type':'arcane', 'widgets_0_field_url':f'http://host.docker.internal:{backend.server_port}',
+                'widgets_0_field_key':'test-token', 'widgets_0_field_env':'0', 'widgets_0_field_version':'2',
+            }), '0', [])
+            services.append({'Arcane fixture':{'widget':widget_config}})
+        store.write_data('services.yaml', [{'Smoke':services}], 'smoke', 'fixture')
         widget = build_info_widget_config(FormData({'url':f'http://host.docker.internal:{backend.server_port}/count','label':'Smoke API','refreshInterval':'1000','mappings_yaml':'- field: count\n  label: Count'}), 'customapi')
         store.write_data('widgets.yaml', [{'customapi':widget}], 'smoke', 'generated widget')
         with socket.socket() as sock:
@@ -69,7 +93,7 @@ def main():
         source = "const fs=require('fs');const {generate}=require(process.argv[1]);console.log(JSON.stringify(generate('password',JSON.parse(fs.readFileSync(0,'utf8')),true)));"
         generated = json.loads(run(str(node),'-e',source,str(ROOT/'app/static/compatibility.js'),input=json.dumps(values)))
         assert not generated['errors']
-        compose = 'services:\n  smoke:\n    image: '+IMAGE+'\n'+''.join('    '+line+'\n' for line in generated['yaml'].splitlines())
+        compose = 'services:\n  smoke:\n    image: '+image+'\n'+''.join('    '+line+'\n' for line in generated['yaml'].splitlines())
         project = yaml.safe_load(compose)
         service = project['services']['smoke']
         token = secrets.token_urlsafe(48)
@@ -116,9 +140,20 @@ def main():
                 page.wait_for_function("!location.pathname.startsWith('/auth/')",timeout=20000)
                 page.get_by_text('Smoke API',exact=True).wait_for(timeout=20000)
                 page.get_by_text('42',exact=True).wait_for(timeout=20000)
+                page.get_by_role('tab', name='Smoke').locator('[aria-hidden=true].homepage-admin-tab-icon').wait_for(timeout=20000)
+                configured_list = page.locator('ul[data-homepage-admin-columns]')
+                configured_list.wait_for(timeout=20000)
+                assert configured_list.evaluate("el=>el.style.getPropertyValue('--homepage-admin-columns')") == '3'
+                if arcane_v3:
+                    page.get_by_text('Arcane fixture',exact=True).wait_for(timeout=20000)
+                    page.get_by_text('73',exact=True).wait_for(timeout=20000)
                 browser.close()
             assert store.load('settings.yaml')['quicklaunch']['disabled'] is True
-            print(json.dumps({'image':IMAGE,'authentication':'passed','compose_literal_dollar_password':'preserved','generated_settings':'loaded','customapi_info_widget':'rendered 42','mcp':'read-only','tools':names},ensure_ascii=False))
+            result = {'image':image,'authentication':'passed','compose_literal_dollar_password':'preserved','generated_settings':'loaded',
+                      'customapi_info_widget':'rendered 42','navigation_icon':'rendered','mcp':'read-only','tools':names}
+            if arcane_v3:
+                result['arcane_v3_service_widget'] = 'rendered 73'
+            print(json.dumps(result,ensure_ascii=False))
         finally:
             subprocess.run(['docker','compose','-p',name,'-f',str(compose_file),'down'],capture_output=True)
             backend.shutdown()

@@ -235,54 +235,73 @@ def assert_unique_group(name: str, current: str | None = None) -> None:
             raise ConfigError("服务分组和书签分组不能使用相同名称，Homepage 可能隐藏其中一个分组。")
 
 
+def layout_mapping(value: Any) -> dict:
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, list):
+        return CommentedMap(pair for entry in value if isinstance(entry, dict) for pair in list(entry.items())[:1])
+    return CommentedMap()
+
+
+def set_layout(data: dict, layout: dict) -> None:
+    if isinstance(data.get("layout"), list):
+        data["layout"] = [CommentedMap([(name, config)]) for name, config in layout.items()]
+    else:
+        data["layout"] = layout
+
+
+def settings_changed(old: dict, new: dict) -> bool:
+    # CommentedMap equality ignores key order, while Homepage uses layout order for tabs.
+    if old == new:
+        return list(layout_mapping(old.get("layout"))) != list(layout_mapping(new.get("layout")))
+    return True
+
+
 def sync_layout_rename(old: str, new: str, user: str) -> None:
     settings_data = store.load("settings.yaml")
-    layout = settings_data.get("layout")
-    if not isinstance(layout, dict) or old not in layout or old == new:
+    layout = layout_mapping(settings_data.get("layout"))
+    if old not in layout or old == new:
         return
     replacement = CommentedMap()
     for key, value in layout.items():
         replacement[new if str(key) == old else key] = value
-    settings_data["layout"] = replacement
+    set_layout(settings_data, replacement)
     store.write_data("settings.yaml", settings_data, user, f"layout rename {old} -> {new}")
 
 
 def sync_layout_add(name: str, user: str, columns: int) -> None:
     settings_data = store.load("settings.yaml")
-    layout = settings_data.get("layout")
-    if not isinstance(layout, dict):
-        layout = CommentedMap()
-        settings_data["layout"] = layout
+    layout = layout_mapping(settings_data.get("layout"))
     if name not in layout:
         layout[name] = CommentedMap({"style": "row", "columns": columns, "useEqualHeights": True})
+        set_layout(settings_data, layout)
         store.write_data("settings.yaml", settings_data, user, f"layout add {name}")
 
 
 def sync_layout_delete(name: str, user: str) -> None:
     settings_data = store.load("settings.yaml")
-    layout = settings_data.get("layout")
-    if isinstance(layout, dict) and name in layout:
+    layout = layout_mapping(settings_data.get("layout"))
+    if name in layout:
         del layout[name]
+        set_layout(settings_data, layout)
         store.write_data("settings.yaml", settings_data, user, f"layout delete {name}")
 
 
 def sync_layout_swap(first: str, second: str, user: str) -> None:
     settings_data = store.load("settings.yaml")
-    layout = settings_data.get("layout")
-    if not isinstance(layout, dict) or first not in layout or second not in layout:
+    layout = layout_mapping(settings_data.get("layout"))
+    if first not in layout or second not in layout:
         return
     keys = list(layout.keys())
     a, b = keys.index(first), keys.index(second)
     keys[a], keys[b] = keys[b], keys[a]
-    settings_data["layout"] = CommentedMap((key, layout[key]) for key in keys)
+    set_layout(settings_data, CommentedMap((key, layout[key]) for key in keys))
     store.write_data("settings.yaml", settings_data, user, f"layout swap {first} <-> {second}")
 
 
 def sync_layout_order(group_order: list[str], user: str) -> None:
     settings_data = store.load("settings.yaml")
-    layout = settings_data.get("layout")
-    if not isinstance(layout, dict):
-        return
+    layout = layout_mapping(settings_data.get("layout"))
     relevant = {name for name in group_order if name in layout}
     if not relevant:
         return
@@ -294,7 +313,7 @@ def sync_layout_order(group_order: list[str], user: str) -> None:
             replacement[new_key] = layout[new_key]
         else:
             replacement[key] = value
-    settings_data["layout"] = replacement
+    set_layout(settings_data, replacement)
     store.write_data("settings.yaml", settings_data, user, "layout reorder")
 
 
@@ -3327,8 +3346,34 @@ HOMEPAGE_QUICKLAUNCH_PROVIDERS = ["google", "duckduckgo", "bing", "baidu", "brav
 HOMEPAGE_MOBILE_BUTTON_POSITIONS = ["top-left", "top-right", "bottom-left", "bottom-right"]
 
 
+NAVIGATION_ICONS = {
+    "grid": "应用", "server": "服务器", "mail": "邮件", "chat": "论坛",
+    "activity": "状态", "globe": "网站", "home": "主页", "star": "收藏",
+}
+
+
+def navigation_icon_script(data: dict) -> str | None:
+    if not any(isinstance(config, dict) and (
+        config.get("useGroupColumns") is True or config.get("tab") and str(config.get("tabIcon")) in NAVIGATION_ICONS
+    )
+               for config in layout_mapping(data.get("layout")).values()):
+        return None
+    current = store.load("custom.js")
+    helper = (BASE_DIR / "static" / "homepage-navigation.js").read_text(encoding="utf-8").strip()
+    if helper in current:
+        return None
+    start = "/* Homepage Admin navigation icons: begin */"
+    end = "/* Homepage Admin navigation icons: end */"
+    if start in current or end in current:
+        if current.count(start) != 1 or current.count(end) != 1 or current.index(start) >= current.index(end):
+            raise ConfigError("custom.js 中的导航图标标记不完整，请检查高级编辑。")
+        return current[:current.index(start)] + helper + current[current.index(end) + len(end):]
+    separator = "\n\n" if current and not current.endswith("\n") else "\n" if current else ""
+    return current + separator + helper + "\n"
+
+
 def _settings_layout_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
-    layout = data.get("layout", {})
+    layout = layout_mapping(data.get("layout"))
     rows: list[dict[str, Any]] = []
     service_names = group_names("services.yaml")
     bookmark_names = group_names("bookmarks.yaml")
@@ -3347,6 +3392,8 @@ def _settings_layout_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
                     "style": cfg.get("style", ""),
                     "columns": cfg.get("columns", ""),
                     "tab": cfg.get("tab", ""),
+                    "tabIcon": cfg.get("tabIcon", ""),
+                    "useGroupColumns": cfg.get("useGroupColumns") is True,
                     "icon": cfg.get("icon", ""),
                     "iconsOnly": bool(cfg.get("iconsOnly", False)),
                     "header": cfg.get("header", True) is not False,
@@ -3362,6 +3409,8 @@ def _settings_layout_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
                                     "style",
                                     "columns",
                                     "tab",
+                                    "tabIcon",
+                                    "useGroupColumns",
                                     "icon",
                                     "iconsOnly",
                                     "header",
@@ -3387,6 +3436,8 @@ def _settings_layout_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
                 "style": "",
                 "columns": "",
                 "tab": "",
+                "tabIcon": "",
+                "useGroupColumns": False,
                 "icon": "",
                 "iconsOnly": False,
                 "header": True,
@@ -3593,7 +3644,8 @@ def _build_settings_change(form: Any) -> CommentedMap:
         data["quicklaunch"] = ql
 
     layout_names = form.getlist("layout_name")
-    old_layout = old.get("layout") if isinstance(old.get("layout"), dict) else {}
+    raw_layout = old.get("layout")
+    old_layout = layout_mapping(raw_layout)
     layout = CommentedMap()
     for idx, name_value in enumerate(layout_names):
         name = str(name_value).strip()
@@ -3619,17 +3671,26 @@ def _build_settings_change(form: Any) -> CommentedMap:
             cfg["tab"] = tab
         if icon:
             cfg["icon"] = icon
-        if form.get(prefix + "iconsOnly"):
-            cfg["iconsOnly"] = True
-        if not form.get(prefix + "header"):
-            cfg["header"] = False
-        if form.get(prefix + "useEqualHeights"):
-            cfg["useEqualHeights"] = True
-        if form.get(prefix + "initiallyCollapsed"):
-            cfg["initiallyCollapsed"] = True
-
         extra_cfg = store.parse_fragment(str(form.get(prefix + "extra", "")), dict)
-        old_cfg = old_layout.get(name, {}) if isinstance(old_layout, dict) else {}
+        old_cfg = old_layout.get(name, {})
+        existing_options = old_cfg if isinstance(old_cfg, dict) else {}
+        if prefix + "tabIcon" in form:
+            tab_icon = str(form.get(prefix + "tabIcon", "")).strip()
+            if tab_icon and tab_icon not in NAVIGATION_ICONS and tab_icon != existing_options.get("tabIcon"):
+                raise ConfigError(f"分组“{name}”的导航图标无效。")
+            if tab and tab_icon:
+                cfg["tabIcon"] = tab_icon
+        elif "tabIcon" in existing_options:
+            cfg["tabIcon"] = copy.deepcopy(existing_options["tabIcon"])
+        if prefix + "useGroupColumns" in form:
+            if str(form[prefix + "useGroupColumns"]) == "1":
+                cfg["useGroupColumns"] = True
+        elif "useGroupColumns" in existing_options:
+            cfg["useGroupColumns"] = copy.deepcopy(existing_options["useGroupColumns"])
+        for key, default in (("iconsOnly", False), ("header", True), ("useEqualHeights", False), ("initiallyCollapsed", False)):
+            enabled = bool(form.get(prefix + key))
+            if enabled != default or key in existing_options and existing_options[key] is enabled:
+                cfg[key] = enabled
         if isinstance(old_cfg, dict):
             try:
                 extra_cfg = restore_masked_secrets(extra_cfg, old_cfg)
@@ -3641,9 +3702,13 @@ def _build_settings_change(form: Any) -> CommentedMap:
 
         was_configured = str(form.get(prefix + "configured", "0")) == "1"
         if cfg or was_configured:
-            layout[name] = cfg
+            layout[name] = None if not cfg and old_cfg is None else cfg
     if layout:
-        data["layout"] = layout
+        if isinstance(raw_layout, list):
+            data["layout"] = raw_layout
+        set_layout(data, layout)
+    elif raw_layout is not None and not old_layout:
+        data["layout"] = copy.deepcopy(raw_layout)
 
     extra = store.parse_fragment(str(form.get("extra", "")), dict)
     try:
@@ -3691,6 +3756,7 @@ def settings_page(request: Request, _: None = Depends(auth_guard)) -> HTMLRespon
             background_blurs=HOMEPAGE_BACKGROUND_BLURS,
             quicklaunch_providers=HOMEPAGE_QUICKLAUNCH_PROVIDERS,
             mobile_button_positions=HOMEPAGE_MOBILE_BUTTON_POSITIONS,
+            navigation_icons=NAVIGATION_ICONS,
         ),
     )
 
@@ -3702,12 +3768,17 @@ async def preview_settings_change(request: Request, _: None = Depends(auth_guard
     try:
         current = store.load("settings.yaml")
         proposed = _build_settings_change(form)
+        update_icon_script = navigation_icon_script(proposed) is not None
+        if not settings_changed(current, proposed) and not update_icon_script:
+            return JSONResponse({"ok": True, "changed": False, "diff": "无实际变化。"})
         before = store.dump(mask_secrets(current)).splitlines()
         after = store.dump(mask_secrets(proposed)).splitlines()
         diff = "\n".join(
             difflib.unified_diff(before, after, fromfile="settings.yaml · 当前", tofile="settings.yaml · 保存后", lineterm="")
         )
-        return JSONResponse({"ok": True, "changed": before != after, "diff": diff or "无实际变化。"})
+        if update_icon_script:
+            diff += "\n\ncustom.js 将添加或更新 Homepage Admin 的导航图标与分组布局脚本，并保留文件的其他内容。"
+        return JSONResponse({"ok": True, "changed": True, "diff": diff.strip()})
     except (ConfigError, ValueError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
@@ -3719,9 +3790,13 @@ async def save_settings(request: Request, _: None = Depends(auth_guard)) -> Redi
     try:
         old = store.load("settings.yaml")
         data = _build_settings_change(form)
-        if old == data:
+        script = navigation_icon_script(data)
+        if not settings_changed(old, data) and script is None:
             return redirect("/settings", ok="未检测到设置变化：settings.yaml 未写入，也没有生成新备份。")
-        store.write_data("settings.yaml", data, actor(request), "update settings")
+        if script is not None:
+            store.write_text("custom.js", script, actor(request), "update navigation icon helper")
+        if settings_changed(old, data):
+            store.write_data("settings.yaml", data, actor(request), "update settings")
         return redirect("/settings", ok="页面设置已保存。请在 Homepage 右下角点击刷新图标使设置重新生成。")
     except ConfigError as exc:
         return redirect("/settings", error=str(exc))

@@ -11,7 +11,7 @@
       <label>所属分组<select name="group_index">{% for group in groups %}<option value="{{ loop.index0 }}" {% if loop.index0 == group_index %}selected{% endif %}>{{ group }}</option>{% endfor %}</select></label>
       <label class="span-2">访问地址<input name="href" value="{{ values.href }}" required placeholder="https://example.com"></label>
       <label>缩写<input name="abbr" value="{{ values.abbr }}" maxlength="8" placeholder="EX"></label>
-      <label>图标<input name="icon" value="{{ values.icon }}" placeholder="图标优先于缩写"></label>
+      <label>图标<input name="icon" value="{{ values.icon }}" placeholder="例如 github.png 或图片网址"><small class="field-help">留空时使用缩写。「快捷入口」分组里的书签也会用于已启用该功能的搜索首页。</small></label>
       <label class="span-2">说明<input name="description" value="{{ values.description }}" placeholder="留空时 Homepage 显示主机名"></label>
       <label class="span-2">额外配置（YAML 映射）<textarea name="extra" rows="8" spellcheck="false">{{ values.extra }}</textarea></label>
     </div>

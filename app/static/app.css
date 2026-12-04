@@ -855,6 +855,17 @@ html[data-theme="light"] .back-to-top { background: rgba(255,255,255,.92); }
 .settings-layout-row { transition: opacity .15s ease, transform .15s ease, border-color .15s ease; }
 .settings-layout-row.dragging { opacity: .55; }
 .settings-layout-row.drag-over { border-color: rgba(124, 156, 255, .58); transform: translateY(2px); }
+[data-navigation-tabs] { margin-bottom: 24px; }
+[data-new-navigation-tab] { width: auto; flex: 0 1 22rem; }
+.navigation-tab-row input { flex: 1 1 14rem; }
+.navigation-tab { padding: 12px; border: 1px solid var(--border); border-radius: 12px; display: grid; gap: 8px; }
+.navigation-tab-row { padding-bottom: 6px; }
+.navigation-tab-row select, .navigation-group select { width: auto; max-width: 100%; }
+.navigation-group { padding: 7px 0 0; border-top: 1px solid var(--border); }
+.navigation-group > strong { margin-right: auto; }
+.navigation-group details[open] { flex: 1 1 100%; }
+.navigation-group details[open] > label { margin: 8px 6px 8px 0; display: inline-flex; align-items: center; gap: 6px; }
+.navigation-group details select, .navigation-group details input[type=number] { width: auto; max-width: 8rem; }
 .layout-summary-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .layout-drag-handle { display: inline-grid; width: 28px; height: 28px; place-items: center; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); cursor: grab; user-select: none; }
 .layout-drag-handle:active { cursor: grabbing; }

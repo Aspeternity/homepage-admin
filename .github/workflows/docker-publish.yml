@@ -54,9 +54,11 @@ jobs:
       - run: pip install -r requirements-browser.txt
       - run: python -m playwright install --with-deps chromium
       - run: python -m pytest tests/test_browser.py -q
-      - name: Verify against official Homepage v2.8.0
+      - name: Verify against current and previous Homepage baselines
         run: |
           docker pull ghcr.io/gethomepage/homepage:v2.8.0
+          python scripts/smoke_homepage.py --ref v2.8.0
+          docker pull "ghcr.io/gethomepage/homepage:$(python -c 'from app.homepage_compat import STABLE_SCHEMA_REF; print(STABLE_SCHEMA_REF)')"
           python scripts/smoke_homepage.py
 
   publish:
@@ -80,7 +82,7 @@ jobs:
       - name: Generate bundled Homepage Widget Schema
         run: |
           pip install -r requirements.txt
-          python scripts/sync_widget_schema.py --ref v2.8.0 --output app/bundled_widget_schema.json
+          python scripts/sync_widget_schema.py
 
       - name: Normalize GHCR image name
         id: image

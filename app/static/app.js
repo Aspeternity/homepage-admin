@@ -1324,6 +1324,13 @@
 
     const layoutList = settingsEditor.querySelector('[data-settings-layout-list]');
     const layoutRows = () => [...settingsEditor.querySelectorAll('[data-settings-layout-row]')];
+    const tabEditor = settingsEditor.querySelector('[data-navigation-tabs]');
+    const tabList = tabEditor?.querySelector('[data-navigation-tabs-list]');
+    const tabField = (row) => row.querySelector('[data-layout-tab-name]');
+    const iconField = (row) => row.querySelector('[data-layout-tab-icon]');
+    const draftTabs = new Map();
+    const allTabs = '';
+    let draggedGroup = null;
     const reindexLayout = () => {
       layoutRows().forEach((row, index) => {
         row.querySelectorAll('[name]').forEach((field) => {
@@ -1332,6 +1339,218 @@
       });
     };
     reindexLayout();
+
+    const makeButton = (label, onClick) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'button secondary';
+      button.textContent = label;
+      button.addEventListener('click', onClick);
+      return button;
+    };
+    const renderTabs = (focusName) => {
+      if (!tabList) return;
+      const rowsByTab = new Map();
+      layoutRows().forEach((row) => {
+        const name = tabField(row).value.trim();
+        if (!rowsByTab.has(name)) rowsByTab.set(name, []);
+        rowsByTab.get(name).push(row);
+      });
+      for (const name of draftTabs.keys()) {
+        if (!rowsByTab.has(name)) rowsByTab.set(name, []);
+      }
+      if (!rowsByTab.has(allTabs)) rowsByTab.set(allTabs, []);
+      const names = [...rowsByTab.keys()].filter(Boolean);
+      const iconFor = (name) => rowsByTab.get(name).map((row) => iconField(row).value).find(Boolean) || draftTabs.get(name) || '';
+      const moveGroup = (group, name, before) => {
+        const previous = tabField(group).value.trim();
+        if (previous !== name) {
+          const previousIcon = iconFor(previous);
+          iconField(group).value = name ? iconFor(name) : '';
+          tabField(group).value = name;
+          if (previous && rowsByTab.get(previous).length === 1) draftTabs.set(previous, previousIcon);
+        }
+        const siblings = rowsByTab.get(name).filter((item) => item !== group);
+        const after = siblings.at(-1);
+        if (before && before !== group) layoutList.insertBefore(group, before);
+        else if (after) layoutList.insertBefore(group, after.nextSibling);
+        else layoutList.append(group);
+        reindexLayout();
+        renderTabs();
+      };
+      tabEditor.hidden = false;
+      let nextFocus;
+      tabList.replaceChildren(...[...names, allTabs].map((name, index) => {
+        const section = document.createElement('section');
+        section.className = 'navigation-tab';
+        const row = document.createElement('div');
+        row.className = 'inline-actions navigation-tab-row';
+        const input = document.createElement('input');
+        input.value = name;
+        input.setAttribute('aria-label', `标签名称：${name}`);
+        const members = rowsByTab.get(name);
+        const count = document.createElement('span');
+        count.className = 'role-pill';
+        count.textContent = `${members.length} 组`;
+        const rename = () => {
+          const newName = input.value.trim();
+          if (!newName) {
+            input.setCustomValidity('请输入标签名称');
+            input.reportValidity();
+            return;
+          }
+          if (newName !== name && rowsByTab.has(newName)) {
+            input.setCustomValidity('已存在同名标签。请用分组旁的下拉框移动分组。');
+            input.reportValidity();
+            return;
+          }
+          if (!members.length) draftTabs.set(newName, iconFor(name));
+          if (newName !== name) draftTabs.delete(name);
+          members.forEach((item) => { tabField(item).value = newName; });
+          renderTabs(newName);
+        };
+        input.addEventListener('input', () => input.setCustomValidity(''));
+        input.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter' || event.isComposing) return;
+          event.preventDefault();
+          rename();
+        });
+        const move = (offset) => {
+          const reordered = [...names];
+          [reordered[index], reordered[index + offset]] = [reordered[index + offset], name];
+          const nextRows = reordered.flatMap((key) => rowsByTab.get(key)).values();
+          const rows = layoutRows();
+          layoutList.append(...rows.map((item) => tabField(item)?.value.trim() ? nextRows.next().value : item));
+          reindexLayout();
+          renderTabs(name);
+        };
+        const up = makeButton('上移', () => move(-1));
+        up.setAttribute('aria-label', `上移标签：${name}`);
+        up.disabled = index === 0 || !members.length || !rowsByTab.get(names[index - 1])?.length;
+        const down = makeButton('下移', () => move(1));
+        down.setAttribute('aria-label', `下移标签：${name}`);
+        down.disabled = !members.length || !rowsByTab.get(names[index + 1])?.length;
+        if (name) {
+          const iconOptions = tabEditor.querySelector('[data-tab-icon-options]').content.firstElementChild.cloneNode(true);
+          iconOptions.setAttribute('aria-label', `导航图标：${name}`);
+          iconOptions.value = iconFor(name);
+          iconOptions.addEventListener('change', () => {
+            draftTabs.set(name, iconOptions.value);
+            members.forEach((item) => { iconField(item).value = iconOptions.value; });
+          });
+          row.append(input, makeButton('改名', rename), iconOptions, count, up, down);
+        } else {
+          const label = document.createElement('strong');
+          label.textContent = '所有标签页';
+          row.append(label, count);
+        }
+        if (focusName === name) nextFocus = input;
+        section.append(row);
+        section.addEventListener('dragover', (event) => { if (draggedGroup) event.preventDefault(); });
+        section.addEventListener('drop', (event) => {
+          if (!draggedGroup) return;
+          event.preventDefault();
+          moveGroup(draggedGroup, name);
+          draggedGroup = null;
+        });
+        for (const [memberIndex, member] of members.entries()) {
+          const groupName = member.querySelector('[name="layout_name"]').value;
+          const group = document.createElement('div');
+          group.className = 'inline-actions navigation-group';
+          group.draggable = true;
+          group.addEventListener('dragstart', (event) => {
+            draggedGroup = member;
+            event.dataTransfer.setData('text/plain', groupName);
+            event.dataTransfer.effectAllowed = 'move';
+          });
+          group.addEventListener('dragend', () => { draggedGroup = null; });
+          group.addEventListener('drop', (event) => {
+            if (!draggedGroup) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (draggedGroup === member) return;
+            moveGroup(draggedGroup, name, member);
+            draggedGroup = null;
+          });
+          const label = document.createElement('strong');
+          label.textContent = groupName;
+          const styleValue = member.querySelector('[name$="_style"]').value;
+          const columns = member.querySelector('[name$="_columns"]').value;
+          const note = document.createElement('span');
+          note.className = 'role-pill';
+          note.textContent = [styleValue === 'row' ? '横向' : styleValue ? '纵向' : '默认', columns ? `${columns} 列` : ''].filter(Boolean).join(' · ');
+          const destination = document.createElement('select');
+          destination.setAttribute('aria-label', `移动分组：${groupName}`);
+          destination.append(...[...names, allTabs].map((target) => new Option(target || '所有标签页', target)));
+          destination.value = name;
+          destination.addEventListener('change', () => moveGroup(member, destination.value));
+          const style = document.createElement('details');
+          const summary = document.createElement('summary');
+          summary.textContent = '样式';
+          const styleLabel = document.createElement('label');
+          styleLabel.append('布局');
+          const styleOptions = member.querySelector('[name$="_style"]').cloneNode(true);
+          styleOptions.removeAttribute('name');
+          styleOptions.setAttribute('aria-label', '布局');
+          styleOptions.value = styleValue;
+          const columnsLabel = document.createElement('label');
+          columnsLabel.append('列数');
+          const columnsInput = member.querySelector('[name$="_columns"]').cloneNode(true);
+          columnsInput.removeAttribute('name');
+          columnsInput.setAttribute('aria-label', '列数');
+          columnsInput.value = columns;
+          const customLabel = document.createElement('label');
+          customLabel.className = 'checkbox';
+          const customColumns = document.createElement('input');
+          customColumns.type = 'checkbox';
+          customColumns.checked = member.querySelector('[data-layout-group-columns]').value === '1';
+          customLabel.append(customColumns, ' 在自定义首页使用此组列数');
+          styleLabel.append(styleOptions);
+          columnsLabel.append(columnsInput);
+          style.append(summary, styleLabel, columnsLabel, customLabel, makeButton('应用样式', () => {
+            if (!columnsInput.reportValidity()) return;
+            member.querySelector('[name$="_style"]').value = styleOptions.value;
+            member.querySelector('[name$="_columns"]').value = columnsInput.value;
+            member.querySelector('[data-layout-group-columns]').value = customColumns.checked ? '1' : '0';
+            renderTabs();
+          }));
+          const earlier = makeButton('↑', () => moveGroup(member, name, members[memberIndex - 1]));
+          earlier.disabled = memberIndex === 0;
+          earlier.setAttribute('aria-label', `上移分组：${groupName}`);
+          const later = makeButton('↓', () => moveGroup(member, name, members[memberIndex + 2]));
+          later.disabled = memberIndex === members.length - 1;
+          later.setAttribute('aria-label', `下移分组：${groupName}`);
+          group.append(label, note, destination, earlier, later, style);
+          section.append(group);
+        }
+        return section;
+      }));
+      nextFocus?.focus({preventScroll:true});
+    };
+    const newTab = tabEditor?.querySelector('[data-new-navigation-tab]');
+    const addTab = () => {
+      const name = newTab.value.trim();
+      if (!name) return;
+      if (layoutRows().some(row => tabField(row).value.trim() === name) || draftTabs.has(name)) {
+        newTab.setCustomValidity('已存在同名标签');
+        newTab.reportValidity();
+        return;
+      }
+      draftTabs.set(name, '');
+      newTab.value = '';
+      renderTabs(name);
+    };
+    tabEditor?.querySelector('[data-add-navigation-tab]')?.addEventListener('click', addTab);
+    newTab?.addEventListener('input', () => newTab.setCustomValidity(''));
+    newTab?.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      addTab();
+    });
+    renderTabs();
+    layoutList?.addEventListener('change', (event) => {
+      if (event.target.matches('[data-layout-tab-name],[name$="_style"],[name$="_columns"]')) renderTabs();
+    });
 
     let draggedLayout = null;
     layoutRows().forEach((row) => {
@@ -1364,6 +1583,7 @@
         const before = event.clientY < rect.top + rect.height / 2;
         layoutList.insertBefore(draggedLayout, before ? row : row.nextSibling);
         reindexLayout();
+        renderTabs();
       });
     });
 

@@ -13,12 +13,13 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from app.widget_schema_sync import fetch_official_widget_schemas
+from app.homepage_compat import STABLE_SCHEMA_REF
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate Homepage official Widget Schema snapshot")
     parser.add_argument("--output", default="app/bundled_widget_schema.json")
-    parser.add_argument("--ref", default="v2.8.0")
+    parser.add_argument("--ref", default=STABLE_SCHEMA_REF)
     args = parser.parse_args()
     widgets, meta = fetch_official_widget_schemas(ref=args.ref, timeout=12.0, workers=12)
     if len(widgets) < 50:
