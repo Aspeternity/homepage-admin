@@ -98,6 +98,7 @@ export interface StudioTab {
 
 export interface StudioState {
   revision: string;
+  config_dir?: string;
   tabs: StudioTab[];
   groups: StudioGroup[];
   navigation_icons: Record<string, string>;

@@ -175,8 +175,8 @@ export function AppShell() {
                       title={isCompact ? item.label : undefined}
                       onClick={() => setMobileOpen(false)}
                       className={({ isActive }) =>
-                        `relative flex items-center gap-2.5 rounded-xl text-[13px] font-medium transition-all ${
-                          isCompact ? 'justify-center p-2.5' : 'px-2.5 py-2'
+                        `relative flex items-center gap-2.5 rounded-xl text-[13.5px] font-medium transition-all ${
+                          isCompact ? 'justify-center p-2.5' : 'px-3 py-2.5'
                         } ${
                           isActive
                             ? 'bg-accent-soft text-accent shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
@@ -364,7 +364,7 @@ export function AppShell() {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-6">
           <Outlet />
         </main>
       </div>

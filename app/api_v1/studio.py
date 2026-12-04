@@ -9,6 +9,7 @@ from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from ..composer import KINDS, STRUCTURE_FILES, layout_mapping, set_layout
 from ..secrets import mask_secrets
+from ..settings import settings
 from ..store import ConfigError, deep_plain, store
 from ..widget_catalog import catalog_field_names, catalog_secret_names, public_catalog
 from .deps import (
@@ -420,6 +421,7 @@ def build_studio_state() -> dict[str, Any]:
     return {
         "ok": True,
         "revision": revision,
+        "config_dir": str(settings.config_dir),
         "tabs": list(tabs_map.values()),
         "groups": groups_out,
         "navigation_icons": NAVIGATION_ICONS,
@@ -608,6 +610,131 @@ def _commit_structure(changes: dict[str, str], revision: str, actor: str, action
 @router.get("")
 async def get_studio(_: None = Depends(api_auth)) -> dict[str, Any]:
     return await run_io(build_studio_state)
+
+
+@router.post("/seed-demo")
+async def seed_demo_config(request: Request, _: None = Depends(api_csrf)) -> dict[str, Any]:
+    """Populate a curated Homelab starter template when the workspace is empty."""
+    user = api_actor(request)
+
+    def _op() -> dict[str, Any]:
+        services_raw = store.load("services.yaml")
+        bookmarks_raw = store.load("bookmarks.yaml")
+        if services_raw or bookmarks_raw:
+            raise ConfigError("当前配置目录已有服务或书签，为避免覆盖现有配置已取消填充示例模板。")
+
+        revision = store.revision(STRUCTURE_FILES)
+        demo_services = """---
+- 影音与媒体:
+    - Jellyfin:
+        icon: sh-jellyfin
+        href: https://jellyfin.example.com
+        description: 家庭影音媒体中心
+        widget:
+          type: jellyfin
+          url: https://jellyfin.example.com
+          fields: ["movies", "series", "episodes"]
+    - Immich:
+        icon: sh-immich
+        href: https://photos.example.com
+        description: 自托管 AI 私有相册
+        widget:
+          type: immich
+          url: https://photos.example.com
+    - qBittorrent:
+        icon: sh-qbittorrent
+        href: https://qb.example.com
+        description: BT / PT 下载管理
+        widget:
+          type: qbittorrent
+          url: https://qb.example.com
+- 基础设施:
+    - Proxmox VE:
+        icon: sh-proxmox
+        href: https://pve.example.com:8006
+        description: 虚拟化集群管理
+        widget:
+          type: proxmox
+          url: https://pve.example.com:8006
+    - Portainer:
+        icon: sh-portainer
+        href: https://portainer.example.com:9443
+        description: Docker 容器编排面板
+        widget:
+          type: portainer
+          url: https://portainer.example.com:9443
+          env: 1
+    - Home Assistant:
+        icon: sh-home-assistant
+        href: https://hass.example.com:8123
+        description: 全屋智能家居中枢
+"""
+        demo_bookmarks = """---
+- 常用工具:
+    - GitHub:
+        - abbr: GH
+          icon: sh-github
+          href: https://github.com
+          description: 代码托管与开源社区
+    - Homepage 文档:
+        - abbr: HP
+          icon: sh-homepage
+          href: https://gethomepage.dev
+          description: Homepage 官方配置文档
+    - Cloudflare:
+        - abbr: CF
+          icon: sh-cloudflare
+          href: https://dash.cloudflare.com
+          description: DNS 与边缘网络控制台
+"""
+        demo_settings = """---
+title: My Homelab
+headerStyle: boxed
+layout:
+  影音与媒体:
+    tab: Media
+    tabIcon: star
+    style: row
+    columns: 3
+  基础设施:
+    tab: Infra
+    tabIcon: server
+    style: row
+    columns: 3
+  常用工具:
+    style: row
+    columns: 3
+"""
+        demo_widgets = """---
+- greeting:
+    text_size: xl
+    text: Welcome back!
+- datetime:
+    text_size: xl
+    format:
+      dateStyle: medium
+      timeStyle: short
+- search:
+    provider: google
+    target: _blank
+"""
+        updates: dict[str, str] = {
+            "services.yaml": demo_services,
+            "bookmarks.yaml": demo_bookmarks,
+            "settings.yaml": demo_settings,
+        }
+        if not store.load("widgets.yaml"):
+            updates["widgets.yaml"] = demo_widgets
+        backup_id = store.commit_edit(
+            updates,
+            STRUCTURE_FILES,
+            revision,
+            user,
+            "studio seed homelab starter template",
+        )
+        return {"backup_id": backup_id, **build_studio_state()}
+
+    return await run_io(_op)
 
 
 @router.post("/groups")

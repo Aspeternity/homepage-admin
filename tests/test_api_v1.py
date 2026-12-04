@@ -234,3 +234,40 @@ def test_spa_served_when_legacy_ui_disabled(monkeypatch) -> None:
     assert '<div id="root"></div>' in res.text
     assert "Content-Security-Policy" in res.headers
 
+
+def test_api_v1_studio_config_dir_and_seed_demo_guard() -> None:
+    client = TestClient(app)
+    csrf = _api_login(client)
+    headers = {"x-csrf-token": csrf}
+
+    studio = client.get("/api/v1/studio").json()
+    assert studio["ok"] is True
+    assert studio["config_dir"]
+
+    # When workspace already has services/bookmarks, seed-demo refuses to overwrite
+    refused = client.post("/api/v1/studio/seed-demo", headers=headers, json={})
+    assert refused.status_code == 400
+    assert "覆盖" in refused.json()["error"]
+
+    # On an empty workspace, seed-demo populates starter services, bookmarks & top widgets
+    orig_services = store.read_text("services.yaml")
+    orig_bookmarks = store.read_text("bookmarks.yaml")
+    orig_settings = store.read_text("settings.yaml")
+    orig_widgets = store.read_text("widgets.yaml")
+    try:
+        store.write_text("services.yaml", "---\n[]\n", "test", "clear services")
+        store.write_text("bookmarks.yaml", "---\n[]\n", "test", "clear bookmarks")
+        store.write_text("widgets.yaml", "---\n[]\n", "test", "clear widgets")
+        seeded = client.post("/api/v1/studio/seed-demo", headers=headers, json={})
+        assert seeded.status_code == 200, seeded.text
+        data = seeded.json()
+        assert len(data["groups"]) >= 3
+        assert any(g["name"] == "影音与媒体" for g in data["groups"])
+        assert len(store.load("widgets.yaml")) >= 3
+    finally:
+        store.write_text("services.yaml", orig_services, "test", "restore services")
+        store.write_text("bookmarks.yaml", orig_bookmarks, "test", "restore bookmarks")
+        store.write_text("settings.yaml", orig_settings, "test", "restore settings")
+        store.write_text("widgets.yaml", orig_widgets, "test", "restore widgets")
+
+
