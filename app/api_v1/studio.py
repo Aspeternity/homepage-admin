@@ -18,6 +18,7 @@ from .deps import (
     api_auth,
     api_csrf,
     first_pair,
+    navigation_css_for_settings,
     navigation_script_for_settings,
     run_io,
     unified_diff_text,
@@ -700,6 +701,15 @@ def _build_widgets_list(inputs: list[WidgetInput], old_details: dict[str, Any] |
     return built
 
 
+def _sync_navigation_assets(changes: dict[str, str], settings_data: dict[str, Any]) -> None:
+    script = navigation_script_for_settings(settings_data, store.load("custom.js"))
+    if script is not None:
+        changes["custom.js"] = script
+    css = navigation_css_for_settings(settings_data, store.load("custom.css"))
+    if css is not None:
+        changes["custom.css"] = css
+
+
 def _commit_structure(changes: dict[str, str], revision: str, actor: str, action: str) -> str | None:
     return store.commit_edit(changes, STRUCTURE_FILES, revision, actor, action)
 
@@ -822,6 +832,7 @@ layout:
             "bookmarks.yaml": demo_bookmarks,
             "settings.yaml": demo_settings,
         }
+        _sync_navigation_assets(updates, store.validate_text("settings.yaml", demo_settings))
         if not store.load("widgets.yaml"):
             updates["widgets.yaml"] = demo_widgets
         backup_id = store.commit_edit(
@@ -874,9 +885,7 @@ async def create_group(payload: CreateGroupPayload, request: Request, _: None = 
             changes[filename] = store.dump(groups)
         if store.dump(settings_data) != orig_settings:
             changes["settings.yaml"] = store.dump(settings_data)
-        script = navigation_script_for_settings(settings_data, store.load("custom.js"))
-        if script is not None:
-            changes["custom.js"] = script
+        _sync_navigation_assets(changes, settings_data)
 
         backup_id = _commit_structure(changes, payload.revision, user, f"studio create group {name}")
         if empty_match:
@@ -944,9 +953,7 @@ async def update_group(
             changes[filename] = store.dump(groups)
         if store.dump(settings_data) != orig_settings:
             changes["settings.yaml"] = store.dump(settings_data)
-        script = navigation_script_for_settings(settings_data, store.load("custom.js"))
-        if script is not None:
-            changes["custom.js"] = script
+        _sync_navigation_assets(changes, settings_data)
 
         backup_id = _commit_structure(changes, payload.revision, user, f"studio update group {new_name}")
         if empty_match:
@@ -988,9 +995,7 @@ async def delete_group(
             set_layout(settings_data, layout)
         if store.dump(settings_data) != orig_settings:
             changes["settings.yaml"] = store.dump(settings_data)
-        script = navigation_script_for_settings(settings_data, store.load("custom.js"))
-        if script is not None:
-            changes["custom.js"] = script
+        _sync_navigation_assets(changes, settings_data)
 
         backup_id = _commit_structure(changes, payload.revision, user, f"studio delete group {old_name}")
         return {"backup_id": backup_id, "deleted_name": old_name, **build_studio_state()}
@@ -1051,9 +1056,7 @@ async def reorder_groups(payload: ReorderGroupsPayload, request: Request, _: Non
         changes: dict[str, str] = {}
         if store.dump(settings_data) != orig_settings:
             changes["settings.yaml"] = store.dump(settings_data)
-        script = navigation_script_for_settings(settings_data, store.load("custom.js"))
-        if script is not None:
-            changes["custom.js"] = script
+        _sync_navigation_assets(changes, settings_data)
 
         backup_id = _commit_structure(changes, payload.revision, user, "studio reorder groups")
         if promoted_empty_tab:
@@ -1300,9 +1303,7 @@ async def update_tabs(payload: TabActionPayload, request: Request, _: None = Dep
         set_layout(settings_data, layout)
         if store.dump(settings_data) != orig_settings:
             changes["settings.yaml"] = store.dump(settings_data)
-        script = navigation_script_for_settings(settings_data, store.load("custom.js"))
-        if script is not None:
-            changes["custom.js"] = script
+        _sync_navigation_assets(changes, settings_data)
 
         backup_id = _commit_structure(changes, payload.revision, user, f"studio tab {payload.action}")
         if empty_tabs_dirty:

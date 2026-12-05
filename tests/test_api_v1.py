@@ -551,6 +551,34 @@ def test_api_v1_item_move_and_group_columns_sync() -> None:
     assert cleanup.status_code == 200, cleanup.text
 
 
+def test_navigation_css_instant_tab_icons_preserve_user_css() -> None:
+    from app.api_v1.deps import navigation_css_for_settings
+
+    user_css = "body { background: #fff; }\n#tabs { gap: 8px; }\n"
+    settings_with_icons = {
+        "layout": {
+            "大模型": {"tab": "AI", "tabIcon": "sparkles", "style": "row", "columns": 2},
+            "常用": {"tab": "常用服务", "tabIcon": "home", "style": "row", "columns": 4},
+        }
+    }
+    generated = navigation_css_for_settings(settings_with_icons, user_css)
+    assert generated is not None
+    assert generated.startswith(user_css)
+    assert '#tabs button[role=tab][id="AI-tab"]::before' in generated
+    assert '#tabs button[role=tab][id="常用服务-tab"]::before' in generated
+    assert "mask-image:url(\"data:image/svg+xml," in generated
+
+    # Idempotent when unchanged
+    assert navigation_css_for_settings(settings_with_icons, generated) is None
+
+    # Clean removal when no tab icons remain while preserving user CSS
+    cleaned = navigation_css_for_settings({"layout": {"常用": {"tab": "常用服务"}}}, generated)
+    assert cleaned is not None
+    assert "Homepage Admin navigation icons: begin" not in cleaned
+    assert cleaned.strip() == user_css.strip()
+
+
+
 
 
 

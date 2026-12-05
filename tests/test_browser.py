@@ -175,6 +175,8 @@ def test_navigation_label_rename_and_reorder(page, browser_server):
     old = path.read_bytes()
     script = config / "custom.js"
     original_script = script.read_bytes() if script.exists() else None
+    css_file = config / "custom.css"
+    original_css = css_file.read_bytes() if css_file.exists() else None
     try:
         script.write_text("window.exampleHomepageCustomization = true;\n", encoding="utf-8")
         path.write_text(
@@ -212,12 +214,18 @@ def test_navigation_label_rename_and_reorder(page, browser_server):
         script_text = script.read_text(encoding="utf-8")
         assert script_text.startswith("window.exampleHomepageCustomization = true;\n")
         assert script_text.count("Homepage Admin navigation icons: begin") == 1
+        css_text = css_file.read_text(encoding="utf-8")
+        assert '#tabs button[role=tab][id="常用服务-tab"]::before' in css_text
     finally:
         path.write_bytes(old)
         if original_script is None:
             script.unlink(missing_ok=True)
         else:
             script.write_bytes(original_script)
+        if original_css is None:
+            css_file.unlink(missing_ok=True)
+        else:
+            css_file.write_bytes(original_css)
 
 
 def test_settings_and_customapi_form_save(page,browser_server):

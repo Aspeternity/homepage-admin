@@ -325,7 +325,7 @@ export function HeaderWidgetsStrip({
   const handleDeleteByItem = async (item: InfoWidgetItem) => {
     const ok = await confirm({
       title: `移除页头组件「${item.title || item.type}」？`,
-      message: '将从 widgets.yaml 中移除该组件（删除后可一键撤销）。',
+      message: '将从 widgets.yaml 中移除该组件（删除前会自动备份，可随时在备份中心恢复）。',
       confirmText: '确认移除',
       danger: true,
     });
@@ -354,7 +354,7 @@ export function HeaderWidgetsStrip({
     if (drawer.editIndex === null) return;
     const ok = await confirm({
       title: `移除页头组件「${drawer.editTitle || drawer.type}」？`,
-      message: '将从 widgets.yaml 中移除该组件（删除后可一键撤销）。',
+      message: '将从 widgets.yaml 中移除该组件（删除前会自动备份，可随时在备份中心恢复）。',
       confirmText: '确认移除',
       danger: true,
     });

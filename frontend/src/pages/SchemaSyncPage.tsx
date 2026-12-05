@@ -18,6 +18,28 @@ import {
   useConfirm,
 } from '@/ui';
 
+function formatChinaTime(iso?: string | null): string {
+  const raw = (iso || '').trim();
+  if (!raw) return '—';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw;
+  const parts = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(d);
+  const map: Record<string, string> = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = p.value;
+  }
+  return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}:${map.second}`;
+}
+
 export function SchemaSyncPage() {
   const { pushToast } = useToast();
   const confirm = useConfirm();
@@ -30,7 +52,7 @@ export function SchemaSyncPage() {
     mode: 'interval',
     interval_hours: 24,
     daily_time: '03:00',
-    timezone: 'UTC',
+    timezone: 'Asia/Shanghai',
   });
   const [busy, setBusy] = useState(false);
 
@@ -166,12 +188,13 @@ export function SchemaSyncPage() {
 
   const st = state.status || {};
   const job = state.job || {};
+  const syncedAtDisplay = formatChinaTime(st.synced_at || st.updated_at);
 
   const logLines = [
     `source:    ${st.source || 'bundled'}`,
     `ref:       ${st.ref || '-'}`,
     `widgets:   ${st.widget_count || 0} (generated_fields: ${st.generated_field_count || 0})`,
-    `synced_at: ${st.synced_at || st.updated_at || '-'}`,
+    `synced_at: ${syncedAtDisplay === '—' ? '-' : `${syncedAtDisplay} (北京时间)`}`,
     `schedule:  ${st.sync_schedule_label || 'disabled'}`,
     job.message ? `job:       ${job.message} (${job.percent ?? 0}%)` : null,
     job.error ? `job_error: ${job.error}` : null,
@@ -225,7 +248,7 @@ export function SchemaSyncPage() {
           <Stat label="当前来源 / Ref" value={st.source || 'bundled'} hint={st.ref || '内置快照'} icon={Database} />
           <Stat label="收录组件" value={st.widget_count || 0} hint={`自动解析 ${st.generated_field_count || 0} 个字段`} tone="accent" />
           <Stat label="同步计划" value={st.sync_schedule_label || '已关闭'} icon={Clock} />
-          <Stat label="上次同步时间" value={st.synced_at || st.updated_at || '—'} />
+          <Stat label="上次同步时间" value={syncedAtDisplay} hint="北京时间 (UTC+8)" />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

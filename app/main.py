@@ -25,7 +25,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
 from .api_v1 import api_v1_router
-from .api_v1.deps import NAVIGATION_ICONS, layout_needs_navigation_script
+from .api_v1.deps import NAVIGATION_ICONS, layout_needs_navigation_script, navigation_css_for_settings
 from .composer import KINDS, STRUCTURE_FILES, edit_group, group_url, layout_mapping, set_layout, structure
 from .auth_store import AuthError, auth_store
 from .docker_client import (
@@ -3817,6 +3817,9 @@ async def save_settings(request: Request, _: None = Depends(auth_guard)) -> Redi
         script = navigation_icon_script(data)
         if script is not None:
             changes["custom.js"] = script
+        css = navigation_css_for_settings(data, store.load("custom.css"))
+        if css is not None:
+            changes["custom.css"] = css
         store.commit_edit(changes, STRUCTURE_FILES, revision, actor(request), "update settings")
         return redirect(target, ok="页面设置已保存。请在 Homepage 右下角点击刷新图标使设置重新生成。")
     except (ConfigError, OSError) as exc:

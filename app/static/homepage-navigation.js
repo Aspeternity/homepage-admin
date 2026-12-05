@@ -88,6 +88,7 @@
 
   const style = document.createElement("style");
   style.textContent = `
+    html body #tabs button[role=tab][id][data-homepage-admin-icon]::before,
     #tabs button[role=tab][data-homepage-admin-icon]::before {display:none!important}
     #tabs .homepage-admin-tab-icon {display:inline-block;width:1.18em;height:1.18em;vertical-align:-.2em;flex:none;margin-inline-end:.35em}
     ${colSelectors} {

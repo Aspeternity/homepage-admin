@@ -103,7 +103,7 @@ export function GroupEditor({
       title: `删除分组「${editingGroup.name}」？`,
       message:
         editingGroup.items.length > 0
-          ? `该分组下包含 ${editingGroup.items.length} 个条目，删除后会同步从首页配置移除（删除后可通过通知栏一键撤销）。`
+          ? `该分组下包含 ${editingGroup.items.length} 个条目，删除后会同步从首页配置移除（删除前会自动备份，可随时在备份中心恢复）。`
           : '该空分组将从首页配置移除。',
       confirmText: '确认删除',
       danger: true,

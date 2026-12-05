@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+from functools import lru_cache
+import re
 from pathlib import Path
 from typing import Any, Callable, TypeVar
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from fastapi import Depends, HTTPException, Request
 
@@ -128,6 +130,96 @@ def unified_diff_text(before: str, after: str, filename: str) -> tuple[bool, str
         )
     )
     return changed, diff or "无实际变化。"
+
+
+@lru_cache(maxsize=1)
+def _navigation_icon_paths() -> dict[str, str]:
+    helper_path = Path(__file__).resolve().parent.parent / "static" / "homepage-navigation.js"
+    text = helper_path.read_text(encoding="utf-8")
+    block = re.search(r"const paths = \{([\s\S]*?)\};", text)
+    if not block:
+        return {}
+    return dict(re.findall(r'^\s*([a-z0-9_]+)\s*:\s*"([^"]+)"', block.group(1), flags=re.MULTILINE))
+
+
+def _escape_css_attr(value: str) -> str:
+    cleaned = value.replace("\r", "").replace("\n", "")
+    return cleaned.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _svg_mask_data_uri(path_d: str) -> str:
+    svg = (
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' "
+        "stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'>"
+        f"<path d='{path_d}'/></svg>"
+    )
+    return "data:image/svg+xml," + quote(svg, safe=",:;=/'-_.")
+
+
+def navigation_css_for_settings(data: dict[str, Any], current_custom_css: str) -> str | None:
+    from ..composer import layout_mapping
+
+    start = "/* Homepage Admin navigation icons: begin */"
+    end = "/* Homepage Admin navigation icons: end */"
+    paths = _navigation_icon_paths()
+    tab_icons: dict[str, str] = {}
+    for cfg in layout_mapping(data.get("layout")).values():
+        if not isinstance(cfg, dict):
+            continue
+        tab_name = str(cfg.get("tab") or "").strip()
+        icon_key = str(cfg.get("tabIcon") or "").strip()
+        if tab_name and icon_key in NAVIGATION_ICONS and icon_key in paths and tab_name not in tab_icons:
+            tab_icons[tab_name] = icon_key
+
+    if not tab_icons:
+        if (
+            start in current_custom_css
+            and end in current_custom_css
+            and current_custom_css.count(start) == 1
+            and current_custom_css.count(end) == 1
+            and current_custom_css.index(start) < current_custom_css.index(end)
+        ):
+            cleaned = (
+                current_custom_css[: current_custom_css.index(start)].rstrip()
+                + "\n"
+                + current_custom_css[current_custom_css.index(end) + len(end) :].lstrip()
+            ).strip()
+            return (cleaned + "\n") if cleaned else ""
+        return None
+
+    selectors = [f'#tabs button[role=tab][id="{_escape_css_attr(tab)}-tab"]::before' for tab in tab_icons]
+    lines = [
+        start,
+        ",".join(selectors)
+        + '{content:""!important;display:inline-block!important;width:1.18em!important;height:1.18em!important;'
+        "vertical-align:-.2em!important;flex:none!important;margin-inline-end:.35em!important;"
+        "background:currentColor!important;-webkit-mask-position:center!important;mask-position:center!important;"
+        "-webkit-mask-size:contain!important;mask-size:contain!important;"
+        "-webkit-mask-repeat:no-repeat!important;mask-repeat:no-repeat!important}",
+    ]
+    for tab, icon_key in tab_icons.items():
+        uri = _svg_mask_data_uri(paths[icon_key])
+        sel = f'#tabs button[role=tab][id="{_escape_css_attr(tab)}-tab"]::before'
+        lines.append(f'{sel}{{-webkit-mask-image:url("{uri}")!important;mask-image:url("{uri}")!important}}')
+    lines.append(end)
+    helper = "\n".join(lines)
+
+    if helper in current_custom_css:
+        return None
+    if start in current_custom_css or end in current_custom_css:
+        if (
+            current_custom_css.count(start) != 1
+            or current_custom_css.count(end) != 1
+            or current_custom_css.index(start) >= current_custom_css.index(end)
+        ):
+            raise ConfigError("custom.css 中的导航图标标记不完整，请在配置文件编辑器中检查。")
+        return (
+            current_custom_css[: current_custom_css.index(start)]
+            + helper
+            + current_custom_css[current_custom_css.index(end) + len(end) :]
+        )
+    separator = "\n\n" if current_custom_css and not current_custom_css.endswith("\n") else ("\n" if current_custom_css else "")
+    return current_custom_css + separator + helper + "\n"
 
 
 def layout_needs_navigation_script(data: dict[str, Any]) -> bool:

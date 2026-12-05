@@ -6,7 +6,7 @@ from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from .store import ConfigError, store
 
-STRUCTURE_FILES = ("services.yaml", "bookmarks.yaml", "settings.yaml", "custom.js")
+STRUCTURE_FILES = ("services.yaml", "bookmarks.yaml", "settings.yaml", "custom.js", "custom.css")
 KINDS = ("services", "bookmarks")
 
 
@@ -175,5 +175,10 @@ def edit_group(form, user, navigation_script):
         script = navigation_script(settings)
         if script is not None:
             changes["custom.js"] = script
+        from .api_v1.deps import navigation_css_for_settings
+
+        css = navigation_css_for_settings(settings, store.load("custom.css"))
+        if css is not None:
+            changes["custom.css"] = css
     store.commit_edit(changes, STRUCTURE_FILES, revision, user, f"compose {action} {name}")
     return "/compose" if action == "delete" else group_url(kind, index)

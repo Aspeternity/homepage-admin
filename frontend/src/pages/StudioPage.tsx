@@ -570,7 +570,7 @@ export function StudioPage() {
     if (!studio) return;
     const ok = await confirm({
       title: `删除「${name}」？`,
-      message: '卡片将从配置文件中移除，删除后可在底部通知栏一键撤销。',
+      message: '卡片将从配置文件中移除，删除前会自动备份，可随时在备份中心恢复。',
       confirmText: '确认删除',
       danger: true,
     });
@@ -758,7 +758,7 @@ export function StudioPage() {
     if (action === 'delete') {
       const ok = await confirm({
         title: `批量删除 ${items.length} 个条目？`,
-        message: '所选应用或书签将从配置文件中移除，删除后可通过底部通知栏一键撤销。',
+        message: '所选应用或书签将从配置文件中移除，删除前会自动备份，可随时在备份中心恢复。',
         confirmText: `删除 ${items.length} 项`,
         danger: true,
       });

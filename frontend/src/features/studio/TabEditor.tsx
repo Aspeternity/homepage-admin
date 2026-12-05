@@ -199,7 +199,7 @@ export function TabEditor({ open, studio, editingTab, onSaved, onClose }: TabEdi
       message: isEmpty
         ? '该标签下暂无分组，删除后不会影响任何已有分组和卡片。'
         : deleteGroups
-          ? `将同时删除该标签下的 ${editingTab.group_count} 个分组及全部卡片（删除后可通过通知栏一键撤销）。`
+          ? `将同时删除该标签下的 ${editingTab.group_count} 个分组及全部卡片（删除前会自动备份，可随时在备份中心恢复）。`
           : `将移除该标签，其下的 ${editingTab.group_count} 个分组会保留至「未归属标签」。`,
       confirmText: isEmpty || deleteGroups ? '确认删除' : '确认移除',
       danger: isEmpty || deleteGroups,
@@ -302,7 +302,7 @@ export function TabEditor({ open, studio, editingTab, onSaved, onClose }: TabEdi
           />
         </Field>
 
-        <Field label="标签图标" hint="共 29 个内置图标，通过 custom.js 注入到 Homepage 导航标签栏">
+        <Field label="标签图标" hint="共 29 个内置图标，同步写入 custom.css / custom.js，Homepage 首屏即时显示">
           <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
             <button
               type="button"

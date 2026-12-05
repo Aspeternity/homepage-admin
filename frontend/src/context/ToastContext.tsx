@@ -1,7 +1,6 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
-import { CheckCircle2, Info, OctagonAlert, RotateCcw, X } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
-import { Button, cn } from '@/ui';
+import { Info, OctagonAlert, X } from 'lucide-react';
+import { cn } from '@/ui';
 
 export interface ToastItem {
   id: number;
@@ -21,7 +20,6 @@ let seq = 1;
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [undoingId, setUndoingId] = useState<number | null>(null);
 
   const dismiss = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -29,28 +27,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const pushToast = useCallback(
     (toast: Omit<ToastItem, 'id'>) => {
+      // Silence routine success popups; only surface errors and actionable info notices.
+      if (toast.kind === 'success') return;
       const id = seq++;
       setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
-      const duration = toast.undoBackupId ? 8500 : toast.kind === 'error' ? 6000 : 3800;
+      const duration = toast.kind === 'error' ? 6000 : 3800;
       window.setTimeout(() => dismiss(id), duration);
     },
     [dismiss]
   );
-
-  const handleUndo = async (item: ToastItem) => {
-    if (!item.undoBackupId || undoingId !== null) return;
-    setUndoingId(item.id);
-    try {
-      await apiFetch(`/backups/${encodeURIComponent(item.undoBackupId)}/restore`, { method: 'POST', body: {} });
-      dismiss(item.id);
-      item.onUndoSuccess?.();
-      pushToast({ kind: 'success', message: '已撤销刚才的操作并恢复配置。' });
-    } catch (err: any) {
-      pushToast({ kind: 'error', message: err?.message || '撤销失败，请前往备份中心手动恢复。' });
-    } finally {
-      setUndoingId(null);
-    }
-  };
 
   return (
     <ToastContext.Provider value={{ pushToast }}>
@@ -60,7 +45,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         aria-live="polite"
       >
         {toasts.map((item) => {
-          const Icon = item.kind === 'success' ? CheckCircle2 : item.kind === 'error' ? OctagonAlert : Info;
+          const Icon = item.kind === 'error' ? OctagonAlert : Info;
           return (
             <div
               key={item.id}
@@ -69,21 +54,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               <Icon
                 className={cn(
                   'size-4 shrink-0',
-                  item.kind === 'success' ? 'text-ok' : item.kind === 'error' ? 'text-bad' : 'text-info'
+                  item.kind === 'error' ? 'text-bad' : 'text-info'
                 )}
               />
               <span className="flex-1 text-[13.5px] leading-snug">{item.message}</span>
-              {item.undoBackupId && (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  icon={RotateCcw}
-                  loading={undoingId === item.id}
-                  onClick={() => handleUndo(item)}
-                >
-                  撤销
-                </Button>
-              )}
               <button
                 type="button"
                 onClick={() => dismiss(item.id)}

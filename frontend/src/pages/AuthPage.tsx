@@ -175,7 +175,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'setup' }) {
 
         <div className="mt-5 flex items-center justify-center gap-1.5 text-[12px] text-faint">
           <ShieldCheck className="size-3.5 text-ok" />
-          <span>每次配置写入自动备份 · 可随时一键撤销</span>
+          <span>每次配置写入自动备份 · 可随时在备份中心恢复</span>
         </div>
       </div>
     </div>
