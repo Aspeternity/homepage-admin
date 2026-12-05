@@ -33,7 +33,9 @@ export function ServiceIcon({
   const url = resolveHomepageIconUrl(icon);
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [url]);
-  const initials = (abbr || name || '?').trim().slice(0, 2).toUpperCase();
+  const rawAbbr = (abbr || '').trim();
+  const initials = rawAbbr ? rawAbbr.slice(0, 4) : (name || '?').trim().slice(0, 2).toUpperCase();
+  const isLongAbbr = rawAbbr.length >= 3;
 
   if (url && !failed) {
     return (
@@ -45,9 +47,10 @@ export function ServiceIcon({
   return (
     <span
       className={cn(
-        'grid place-items-center shrink-0 font-semibold tracking-tight',
+        'grid place-items-center shrink-0 font-semibold tracking-tight leading-none',
         kind === 'bookmarks' ? 'bg-info/12 text-info' : 'bg-accent-soft text-accent',
         SIZE[size],
+        isLongAbbr && 'w-auto min-w-8 px-1.5 text-[10.5px]',
         className
       )}
     >

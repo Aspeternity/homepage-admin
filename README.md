@@ -71,7 +71,7 @@ Homepage Admin
 Homepage Admin 的标准部署只需要 **一个容器、一个 Homepage 配置目录和一个宿主机数据目录**。
 
 > [!IMPORTANT]
-> v0.5.3 起，首次部署**不需要**在 Compose 中填写用户名、密码或 `SESSION_SECRET`。第一次打开网页时会进入初始化页面，由你创建管理员账号。v0.6.0 带来全新的 React 可视化管理后台、一体化首页编排工作台（页头组件 + 连通式导航标签 + 拖拽分组/卡片）、居中配置弹窗以及精简后的配置与备份工具。
+> v0.5.3 起，首次部署**不需要**在 Compose 中填写用户名、密码或 `SESSION_SECRET`。第一次打开网页时会进入初始化页面，由你创建管理员账号。v0.6.1 带来全新的 React 可视化管理后台、一体化首页编排工作台（页头组件 + 连通式导航标签 + 拖拽分组/卡片）、居中配置弹窗以及精简后的配置与备份工具。
 
 ### 1. 创建 `compose.yml`
 
@@ -126,7 +126,7 @@ curl -s http://127.0.0.1:3001/healthz ; echo
 正常返回类似：
 
 ```json
-{"status":"ok","version":"0.6.0"}
+{"status":"ok","version":"0.6.1"}
 ```
 
 ### 3. 第一次打开网页创建账号
@@ -181,7 +181,7 @@ ADMIN_PASSWORD / ADMIN_PASSWORD_HASH
 SESSION_SECRET
 ```
 
-v0.6.0 会继续兼容 v0.5.3 的首次账号机制；从 v0.5.2 或更早版本升级时，第一次启动会把旧账号安全迁移到 `/data/auth.json`：明文密码会转换为 bcrypt 哈希，已有密码哈希直接保留。确认新版本可以正常登录后，即可从 Compose 中删除这些旧认证环境变量。
+v0.6.1 会继续兼容 v0.5.3 的首次账号机制；从 v0.5.2 或更早版本升级时，第一次启动会把旧账号安全迁移到 `/data/auth.json`：明文密码会转换为 bcrypt 哈希，已有密码哈希直接保留。确认新版本可以正常登录后，即可从 Compose 中删除这些旧认证环境变量。
 
 原来的 `/data` **必须继续挂载**，否则账号、Session Secret、备份与 Admin 设置不会持久化。
 
@@ -401,7 +401,7 @@ docker compose up -d
 也可以固定版本：
 
 ```yaml
-image: ghcr.io/aspeternity/homepage-admin:0.6.0
+image: ghcr.io/aspeternity/homepage-admin:0.6.1
 ```
 
 版本变化请查看 [`CHANGELOG.md`](CHANGELOG.md)。

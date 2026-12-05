@@ -15,14 +15,35 @@ from ..store import ConfigError
 T = TypeVar("T")
 
 NAVIGATION_ICONS: dict[str, str] = {
+    "home": "首页",
     "grid": "网格",
+    "star": "常用",
+    "sparkles": "AI",
+    "bot": "智能体",
+    "brain": "模型",
     "server": "服务器",
+    "cpu": "算力",
+    "database": "存储",
+    "cloud": "云服务",
+    "wifi": "网络",
+    "shield": "安全",
+    "activity": "监控",
+    "terminal": "终端",
+    "code": "开发",
+    "wrench": "工具",
+    "folder": "文件",
+    "download": "下载",
+    "globe": "网页",
+    "film": "影音",
+    "music": "音乐",
+    "image": "相册",
+    "book": "阅读",
+    "gamepad": "游戏",
     "mail": "邮件",
     "chat": "聊天",
-    "activity": "监控",
-    "globe": "网页",
-    "home": "首页",
-    "star": "常用",
+    "bookmark": "书签",
+    "compass": "导航",
+    "zap": "自动化",
 }
 
 
@@ -109,16 +130,28 @@ def unified_diff_text(before: str, after: str, filename: str) -> tuple[bool, str
     return changed, diff or "无实际变化。"
 
 
-def navigation_script_for_settings(data: dict[str, Any], current_custom_js: str) -> str | None:
+def layout_needs_navigation_script(data: dict[str, Any]) -> bool:
     from ..composer import layout_mapping
 
+    for cfg in layout_mapping(data.get("layout")).values():
+        if not isinstance(cfg, dict):
+            continue
+        if cfg.get("useGroupColumns") is True:
+            return True
+        if cfg.get("tab") and str(cfg.get("tabIcon")) in NAVIGATION_ICONS:
+            return True
+        cols = cfg.get("columns")
+        if isinstance(cols, int) and not isinstance(cols, bool) and 1 <= cols <= 12:
+            return True
+        if cfg.get("style") == "column":
+            return True
+    return False
+
+
+def navigation_script_for_settings(data: dict[str, Any], current_custom_js: str) -> str | None:
     start = "/* Homepage Admin navigation icons: begin */"
     end = "/* Homepage Admin navigation icons: end */"
-    needs_helper = any(
-        isinstance(cfg, dict)
-        and (cfg.get("useGroupColumns") is True or (cfg.get("tab") and str(cfg.get("tabIcon")) in NAVIGATION_ICONS))
-        for cfg in layout_mapping(data.get("layout")).values()
-    )
+    needs_helper = layout_needs_navigation_script(data)
     if not needs_helper:
         if (
             start in current_custom_js

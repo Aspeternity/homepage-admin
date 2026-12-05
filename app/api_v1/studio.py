@@ -103,6 +103,7 @@ class TabActionPayload(BaseModel):
     new_name: str = ""
     icon: str = ""
     ordered_tabs: list[str] = Field(default_factory=list)
+    create_initial_group: bool | None = None
     initial_group_name: str = ""
     initial_group_kind: Literal["services", "bookmarks"] = "services"
     initial_columns: int | None = Field(default=4, ge=1, le=12)
@@ -422,11 +423,32 @@ def build_studio_state() -> dict[str, Any]:
     docker_servers = sorted(str(k) for k in docker_raw.keys()) if isinstance(docker_raw, dict) else []
     proxmox_nodes = sorted(str(k) for k in proxmox_raw.keys()) if isinstance(proxmox_raw, dict) else []
 
+    merged_tabs: list[dict[str, Any]] = list(tabs_map.values())
+    real_tab_cf = {t["name"].casefold() for t in merged_tabs}
+    for empty_tab in store.studio_empty_tabs():
+        if empty_tab["name"].casefold() in real_tab_cf:
+            continue
+        tab_obj = {
+            "name": empty_tab["name"],
+            "icon": empty_tab["icon"] if empty_tab["icon"] in NAVIGATION_ICONS else "",
+            "group_count": 0,
+        }
+        before = empty_tab.get("before", "")
+        inserted = False
+        if before:
+            for idx, existing_tab in enumerate(merged_tabs):
+                if existing_tab["name"] == before or existing_tab["name"].casefold() == before.casefold():
+                    merged_tabs.insert(idx, tab_obj)
+                    inserted = True
+                    break
+        if not inserted:
+            merged_tabs.append(tab_obj)
+
     return {
         "ok": True,
         "revision": revision,
         "config_dir": str(settings.config_dir),
-        "tabs": list(tabs_map.values()),
+        "tabs": merged_tabs,
         "groups": groups_out,
         "navigation_icons": NAVIGATION_ICONS,
         "docker_servers": docker_servers,
@@ -442,6 +464,67 @@ def build_studio_state() -> dict[str, Any]:
     }
 
 
+def _find_empty_tab(tab_name: str) -> dict[str, str] | None:
+    target = tab_name.strip()
+    if not target:
+        return None
+    empty_tabs = store.studio_empty_tabs()
+    for item in empty_tabs:
+        if item["name"] == target:
+            return item
+    target_cf = target.casefold()
+    for item in empty_tabs:
+        if item["name"].casefold() == target_cf:
+            return item
+    return None
+
+
+def _consume_empty_tab(tab_name: str) -> dict[str, str] | None:
+    target = tab_name.strip()
+    if not target:
+        return None
+    empty_tabs = store.studio_empty_tabs()
+    target_cf = target.casefold()
+    removed: dict[str, str] | None = None
+    remaining: list[dict[str, str]] = []
+    for item in empty_tabs:
+        if item["name"].casefold() == target_cf and removed is None:
+            removed = item
+        else:
+            remaining.append(item)
+    if removed is not None:
+        store.save_studio_empty_tabs(remaining)
+    return removed
+
+
+def _position_group_before_tab(layout: CommentedMap, group_name: str, before_tab: str) -> None:
+    if not before_tab or group_name not in layout:
+        return
+    keys = list(layout.keys())
+    target_pos: int | None = None
+    for idx, key in enumerate(keys):
+        if key == group_name:
+            continue
+        cfg = layout.get(key)
+        if isinstance(cfg, dict) and str(cfg.get("tab") or "") == before_tab:
+            target_pos = idx
+            break
+    if target_pos is None:
+        return
+    entry = layout.pop(group_name)
+    # Recompute target_pos after pop in case group_name was earlier than target_pos
+    keys_after = list(layout.keys())
+    insert_pos = next(
+        (
+            idx
+            for idx, key in enumerate(keys_after)
+            if isinstance(layout.get(key), dict) and str(layout[key].get("tab") or "") == before_tab
+        ),
+        len(keys_after),
+    )
+    layout.insert(insert_pos, group_name, entry)
+
+
 def _apply_group_layout(layout: dict[str, Any], name: str, lp: GroupLayoutPayload) -> None:
     existing = layout.get(name)
     if existing is not None and not isinstance(existing, dict):
@@ -454,22 +537,32 @@ def _apply_group_layout(layout: dict[str, Any], name: str, lp: GroupLayoutPayloa
         if lp.tabIcon and lp.tabIcon in NAVIGATION_ICONS:
             cfg["tabIcon"] = lp.tabIcon
         elif not lp.tabIcon:
-            # Inherit existing tabIcon from sibling group on same tab if any
+            # Inherit existing tabIcon from sibling group on same tab or matching empty tab
             cfg.pop("tabIcon", None)
+            inherited = ""
             for other_name, other in layout.items():
                 if other_name != name and isinstance(other, dict) and other.get("tab") == tab and other.get("tabIcon"):
-                    cfg["tabIcon"] = other["tabIcon"]
+                    inherited = str(other["tabIcon"])
                     break
+            if not inherited:
+                empty_match = _find_empty_tab(tab)
+                if empty_match and empty_match.get("icon") in NAVIGATION_ICONS:
+                    inherited = empty_match["icon"]
+            if inherited:
+                cfg["tabIcon"] = inherited
     else:
         cfg.pop("tab", None)
         cfg.pop("tabIcon", None)
 
     if lp.style in {"row", "column"}:
         cfg["style"] = lp.style
+    elif lp.columns is not None:
+        # Homepage requires `style: row` for per-group `columns` to take effect natively
+        cfg["style"] = "row"
     else:
         cfg.pop("style", None)
 
-    if lp.columns is not None:
+    if lp.columns is not None and cfg.get("style") != "column":
         cfg["columns"] = lp.columns
     else:
         cfg.pop("columns", None)
@@ -768,7 +861,11 @@ async def create_group(payload: CreateGroupPayload, request: Request, _: None = 
             raise ConfigError("分组名称已被使用。")
 
         groups.append(CommentedMap({name: CommentedSeq()}))
+        target_tab = payload.layout.tab.strip()
+        empty_match = _find_empty_tab(target_tab) if target_tab else None
         _apply_group_layout(layout, name, payload.layout)
+        if empty_match and empty_match.get("before") and isinstance(layout, CommentedMap):
+            _position_group_before_tab(layout, name, empty_match["before"])
 
         changes: dict[str, str] = {}
         if store.dump(layout) != orig_layout:
@@ -777,11 +874,13 @@ async def create_group(payload: CreateGroupPayload, request: Request, _: None = 
             changes[filename] = store.dump(groups)
         if store.dump(settings_data) != orig_settings:
             changes["settings.yaml"] = store.dump(settings_data)
-            script = navigation_script_for_settings(settings_data, store.load("custom.js"))
-            if script is not None:
-                changes["custom.js"] = script
+        script = navigation_script_for_settings(settings_data, store.load("custom.js"))
+        if script is not None:
+            changes["custom.js"] = script
 
         backup_id = _commit_structure(changes, payload.revision, user, f"studio create group {name}")
+        if empty_match:
+            _consume_empty_tab(target_tab)
         return {"backup_id": backup_id, **build_studio_state()}
 
     return await run_io(_op)
@@ -832,7 +931,11 @@ async def update_group(
                 pos = list(layout).index(old_name)
                 layout.insert(pos, new_name, layout.pop(old_name))
 
+        target_tab = payload.layout.tab.strip()
+        empty_match = _find_empty_tab(target_tab) if target_tab else None
         _apply_group_layout(layout, new_name, payload.layout)
+        if empty_match and empty_match.get("before") and isinstance(layout, CommentedMap):
+            _position_group_before_tab(layout, new_name, empty_match["before"])
 
         changes: dict[str, str] = {}
         if store.dump(layout) != orig_layout:
@@ -841,11 +944,13 @@ async def update_group(
             changes[filename] = store.dump(groups)
         if store.dump(settings_data) != orig_settings:
             changes["settings.yaml"] = store.dump(settings_data)
-            script = navigation_script_for_settings(settings_data, store.load("custom.js"))
-            if script is not None:
-                changes["custom.js"] = script
+        script = navigation_script_for_settings(settings_data, store.load("custom.js"))
+        if script is not None:
+            changes["custom.js"] = script
 
         backup_id = _commit_structure(changes, payload.revision, user, f"studio update group {new_name}")
+        if empty_match:
+            _consume_empty_tab(target_tab)
         return {"backup_id": backup_id, **build_studio_state()}
 
     return await run_io(_op)
@@ -883,9 +988,9 @@ async def delete_group(
             set_layout(settings_data, layout)
         if store.dump(settings_data) != orig_settings:
             changes["settings.yaml"] = store.dump(settings_data)
-            script = navigation_script_for_settings(settings_data, store.load("custom.js"))
-            if script is not None:
-                changes["custom.js"] = script
+        script = navigation_script_for_settings(settings_data, store.load("custom.js"))
+        if script is not None:
+            changes["custom.js"] = script
 
         backup_id = _commit_structure(changes, payload.revision, user, f"studio delete group {old_name}")
         return {"backup_id": backup_id, "deleted_name": old_name, **build_studio_state()}
@@ -904,6 +1009,7 @@ async def reorder_groups(payload: ReorderGroupsPayload, request: Request, _: Non
 
         new_layout = CommentedMap()
         seen: set[str] = set()
+        promoted_empty_tab: dict[str, str] | None = None
         for name in payload.ordered_names:
             if name in seen:
                 continue
@@ -917,10 +1023,18 @@ async def reorder_groups(payload: ReorderGroupsPayload, request: Request, _: Non
                 if target_tab:
                     cfg["tab"] = target_tab
                     cfg.pop("tabIcon", None)
+                    inherited = ""
                     for other_name, other_cfg in layout.items():
                         if other_name != name and isinstance(other_cfg, dict) and other_cfg.get("tab") == target_tab and other_cfg.get("tabIcon"):
-                            cfg["tabIcon"] = other_cfg["tabIcon"]
+                            inherited = str(other_cfg["tabIcon"])
                             break
+                    empty_match = _find_empty_tab(target_tab)
+                    if empty_match:
+                        promoted_empty_tab = empty_match
+                        if not inherited and empty_match.get("icon") in NAVIGATION_ICONS:
+                            inherited = empty_match["icon"]
+                    if inherited:
+                        cfg["tabIcon"] = inherited
                 else:
                     cfg.pop("tab", None)
                     cfg.pop("tabIcon", None)
@@ -930,15 +1044,20 @@ async def reorder_groups(payload: ReorderGroupsPayload, request: Request, _: Non
             if name not in seen:
                 new_layout[name] = cfg
 
+        if promoted_empty_tab and promoted_empty_tab.get("before") and payload.moved_name:
+            _position_group_before_tab(new_layout, payload.moved_name, promoted_empty_tab["before"])
+
         set_layout(settings_data, new_layout)
         changes: dict[str, str] = {}
         if store.dump(settings_data) != orig_settings:
             changes["settings.yaml"] = store.dump(settings_data)
-            script = navigation_script_for_settings(settings_data, store.load("custom.js"))
-            if script is not None:
-                changes["custom.js"] = script
+        script = navigation_script_for_settings(settings_data, store.load("custom.js"))
+        if script is not None:
+            changes["custom.js"] = script
 
         backup_id = _commit_structure(changes, payload.revision, user, "studio reorder groups")
+        if promoted_empty_tab:
+            _consume_empty_tab(promoted_empty_tab["name"])
         return {"backup_id": backup_id, **build_studio_state()}
 
     return await run_io(_op)
@@ -955,6 +1074,9 @@ async def update_tabs(payload: TabActionPayload, request: Request, _: None = Dep
         changes: dict[str, str] = {}
         extra_meta: dict[str, Any] = {}
 
+        empty_tabs = store.studio_empty_tabs()
+        empty_tabs_dirty = False
+
         if payload.action == "create":
             tab_name = payload.tab.strip()
             if not tab_name:
@@ -963,53 +1085,66 @@ async def update_tabs(payload: TabActionPayload, request: Request, _: None = Dep
                 str(cfg.get("tab") or "").casefold()
                 for cfg in layout.values()
                 if isinstance(cfg, dict) and str(cfg.get("tab") or "").strip()
-            }
+            } | {et["name"].casefold() for et in empty_tabs}
             if tab_name.casefold() in existing_tabs:
                 raise ConfigError("该标签名称已存在。")
             icon = payload.icon.strip()
             if icon and icon not in NAVIGATION_ICONS:
                 raise ConfigError("不支持的标签图标。")
 
-            kind = payload.initial_group_kind
-            filename = f"{kind}.yaml"
-            groups = store.load(filename)
-            orig_groups = store.dump(groups)
-            all_names = {
-                str(n).casefold()
-                for src in KINDS
-                for entry in (store.load(f"{src}.yaml") or [])
-                if isinstance(entry, dict)
-                for n in entry
-            } | {str(k).casefold() for k in layout}
-
-            requested_group = payload.initial_group_name.strip()
-            if requested_group:
-                if requested_group.casefold() in all_names:
-                    raise ConfigError(f"分组名称「{requested_group}」已被使用，请换一个初始分组名。")
-                group_name = requested_group
+            should_create_group = (
+                payload.create_initial_group
+                if payload.create_initial_group is not None
+                else bool(payload.initial_group_name.strip())
+            )
+            if not should_create_group:
+                empty_tabs.append({"name": tab_name, "icon": icon, "before": ""})
+                empty_tabs_dirty = True
+                extra_meta["created_tab"] = tab_name
+                extra_meta["created_group"] = None
+                extra_meta["is_empty"] = True
             else:
-                group_name = tab_name
-                if group_name.casefold() in all_names:
-                    candidate = f"{tab_name} · 默认"
-                    idx = 2
-                    while candidate.casefold() in all_names:
-                        candidate = f"{tab_name} · 分组 {idx}"
-                        idx += 1
-                    group_name = candidate
+                kind = payload.initial_group_kind
+                filename = f"{kind}.yaml"
+                groups = store.load(filename)
+                orig_groups = store.dump(groups)
+                all_names = {
+                    str(n).casefold()
+                    for src in KINDS
+                    for entry in (store.load(f"{src}.yaml") or [])
+                    if isinstance(entry, dict)
+                    for n in entry
+                } | {str(k).casefold() for k in layout}
 
-            groups.append(CommentedMap({group_name: CommentedSeq()}))
-            cfg = CommentedMap()
-            cfg["tab"] = tab_name
-            if icon:
-                cfg["tabIcon"] = icon
-            cfg["style"] = "row"
-            cfg["columns"] = payload.initial_columns or 4
-            layout[group_name] = cfg
+                requested_group = payload.initial_group_name.strip()
+                if requested_group:
+                    if requested_group.casefold() in all_names:
+                        raise ConfigError(f"分组名称「{requested_group}」已被使用，请换一个初始分组名。")
+                    group_name = requested_group
+                else:
+                    group_name = tab_name
+                    if group_name.casefold() in all_names:
+                        candidate = f"{tab_name} · 默认"
+                        idx = 2
+                        while candidate.casefold() in all_names:
+                            candidate = f"{tab_name} · 分组 {idx}"
+                            idx += 1
+                        group_name = candidate
 
-            if store.dump(groups) != orig_groups:
-                changes[filename] = store.dump(groups)
-            extra_meta["created_tab"] = tab_name
-            extra_meta["created_group"] = group_name
+                groups.append(CommentedMap({group_name: CommentedSeq()}))
+                cfg = CommentedMap()
+                cfg["tab"] = tab_name
+                if icon:
+                    cfg["tabIcon"] = icon
+                cfg["style"] = "row"
+                cfg["columns"] = payload.initial_columns or 4
+                layout[group_name] = cfg
+
+                if store.dump(groups) != orig_groups:
+                    changes[filename] = store.dump(groups)
+                extra_meta["created_tab"] = tab_name
+                extra_meta["created_group"] = group_name
+                extra_meta["is_empty"] = False
 
         elif payload.action == "delete":
             tab_name = payload.tab.strip()
@@ -1019,40 +1154,83 @@ async def update_tabs(payload: TabActionPayload, request: Request, _: None = Dep
                 name for name, cfg in list(layout.items())
                 if isinstance(cfg, dict) and str(cfg.get("tab") or "") == tab_name
             ]
-            if not matched_group_names:
+            empty_match_idx = next(
+                (i for i, et in enumerate(empty_tabs) if et["name"] == tab_name or et["name"].casefold() == tab_name.casefold()),
+                None,
+            )
+            if not matched_group_names and empty_match_idx is None:
                 raise ConfigError("找不到指定的标签。")
 
-            if payload.delete_groups:
-                matched_set = set(matched_group_names)
-                for src in KINDS:
-                    fname = f"{src}.yaml"
-                    src_groups = store.load(fname)
-                    orig_src = store.dump(src_groups)
-                    filtered = CommentedSeq(
-                        entry for entry in src_groups
-                        if not (isinstance(entry, dict) and len(entry) == 1 and next(iter(entry)) in matched_set)
-                    )
-                    if store.dump(filtered) != orig_src:
-                        changes[fname] = store.dump(filtered)
-                for gname in matched_group_names:
-                    layout.pop(gname, None)
-            else:
-                for gname in matched_group_names:
-                    cfg = layout.get(gname)
+            if empty_match_idx is not None:
+                empty_tabs.pop(empty_match_idx)
+                empty_tabs_dirty = True
+
+            if matched_group_names:
+                # Preserve relative position of any empty tabs anchored before the deleted real tab
+                real_tab_order: list[str] = []
+                for cfg in layout.values():
                     if isinstance(cfg, dict):
-                        cfg.pop("tab", None)
-                        cfg.pop("tabIcon", None)
-                        if not cfg:
-                            layout.pop(gname, None)
+                        t = str(cfg.get("tab") or "").strip()
+                        if t and t not in real_tab_order:
+                            real_tab_order.append(t)
+                next_real_tab = ""
+                if tab_name in real_tab_order:
+                    pos = real_tab_order.index(tab_name)
+                    if pos + 1 < len(real_tab_order):
+                        next_real_tab = real_tab_order[pos + 1]
+                for et in empty_tabs:
+                    if et.get("before") == tab_name:
+                        et["before"] = next_real_tab
+                        empty_tabs_dirty = True
+
+                if payload.delete_groups:
+                    matched_set = set(matched_group_names)
+                    for src in KINDS:
+                        fname = f"{src}.yaml"
+                        src_groups = store.load(fname)
+                        orig_src = store.dump(src_groups)
+                        filtered = CommentedSeq(
+                            entry for entry in src_groups
+                            if not (isinstance(entry, dict) and len(entry) == 1 and next(iter(entry)) in matched_set)
+                        )
+                        if store.dump(filtered) != orig_src:
+                            changes[fname] = store.dump(filtered)
+                    for gname in matched_group_names:
+                        layout.pop(gname, None)
+                else:
+                    for gname in matched_group_names:
+                        cfg = layout.get(gname)
+                        if isinstance(cfg, dict):
+                            cfg.pop("tab", None)
+                            cfg.pop("tabIcon", None)
+                            if not cfg:
+                                layout.pop(gname, None)
 
         elif payload.action == "rename":
             old_tab = payload.tab.strip()
             new_tab = payload.new_name.strip()
             if not old_tab or not new_tab:
                 raise ConfigError("请填写原标签名和新标签名。")
+            if old_tab.casefold() != new_tab.casefold():
+                other_tabs = {
+                    str(cfg.get("tab") or "").casefold()
+                    for cfg in layout.values()
+                    if isinstance(cfg, dict)
+                    and str(cfg.get("tab") or "").strip()
+                    and str(cfg.get("tab") or "").casefold() != old_tab.casefold()
+                } | {et["name"].casefold() for et in empty_tabs if et["name"].casefold() != old_tab.casefold()}
+                if new_tab.casefold() in other_tabs:
+                    raise ConfigError("目标标签名称已存在。")
             for name, cfg in list(layout.items()):
                 if isinstance(cfg, dict) and str(cfg.get("tab") or "") == old_tab:
                     cfg["tab"] = new_tab
+            for et in empty_tabs:
+                if et["name"] == old_tab or et["name"].casefold() == old_tab.casefold():
+                    et["name"] = new_tab
+                    empty_tabs_dirty = True
+                if et.get("before") == old_tab:
+                    et["before"] = new_tab
+                    empty_tabs_dirty = True
         elif payload.action == "icon":
             tab_name = payload.tab.strip()
             if not tab_name:
@@ -1066,6 +1244,10 @@ async def update_tabs(payload: TabActionPayload, request: Request, _: None = Dep
                         cfg["tabIcon"] = icon
                     else:
                         cfg.pop("tabIcon", None)
+            for et in empty_tabs:
+                if et["name"] == tab_name or et["name"].casefold() == tab_name.casefold():
+                    et["icon"] = icon
+                    empty_tabs_dirty = True
         elif payload.action == "reorder":
             order_map = {t: idx for idx, t in enumerate(payload.ordered_tabs)}
             all_items = list(layout.items())
@@ -1087,14 +1269,44 @@ async def update_tabs(payload: TabActionPayload, request: Request, _: None = Dep
             sorted_items = sorted(all_items, key=_sort_key)
             layout = CommentedMap(sorted_items)
 
+            real_tab_set = {
+                str(cfg.get("tab") or "").strip()
+                for cfg in layout.values()
+                if isinstance(cfg, dict) and str(cfg.get("tab") or "").strip()
+            }
+            empty_by_name = {et["name"]: et for et in empty_tabs if et["name"] not in real_tab_set}
+            if empty_by_name:
+                full_order = list(payload.ordered_tabs) + [n for n in empty_by_name if n not in payload.ordered_tabs]
+                new_empty_tabs: list[dict[str, str]] = []
+                for idx, tname in enumerate(full_order):
+                    if tname not in empty_by_name:
+                        continue
+                    next_real = ""
+                    for cand in full_order[idx + 1 :]:
+                        if cand in real_tab_set:
+                            next_real = cand
+                            break
+                    new_empty_tabs.append(
+                        {
+                            "name": tname,
+                            "icon": empty_by_name[tname].get("icon", ""),
+                            "before": next_real,
+                        }
+                    )
+                if new_empty_tabs != empty_tabs:
+                    empty_tabs = new_empty_tabs
+                    empty_tabs_dirty = True
+
         set_layout(settings_data, layout)
         if store.dump(settings_data) != orig_settings:
             changes["settings.yaml"] = store.dump(settings_data)
-            script = navigation_script_for_settings(settings_data, store.load("custom.js"))
-            if script is not None:
-                changes["custom.js"] = script
+        script = navigation_script_for_settings(settings_data, store.load("custom.js"))
+        if script is not None:
+            changes["custom.js"] = script
 
         backup_id = _commit_structure(changes, payload.revision, user, f"studio tab {payload.action}")
+        if empty_tabs_dirty:
+            store.save_studio_empty_tabs(empty_tabs)
         return {"backup_id": backup_id, **extra_meta, **build_studio_state()}
 
     return await run_io(_op)

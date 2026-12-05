@@ -958,6 +958,61 @@ class HomepageStore:
             self._prune_backups()
         return self.backup_limit()
 
+    def studio_empty_tabs(self) -> list[dict[str, str]]:
+        raw = self._read_preferences().get("studio_empty_tabs")
+        if not isinstance(raw, list):
+            return []
+        result: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            if not name or name.casefold() in seen:
+                continue
+            seen.add(name.casefold())
+            result.append(
+                {
+                    "name": name,
+                    "icon": str(item.get("icon") or "").strip(),
+                    "before": str(item.get("before") or "").strip(),
+                }
+            )
+        return result
+
+    def save_studio_empty_tabs(self, tabs: list[dict[str, str]]) -> list[dict[str, str]]:
+        cleaned: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in tabs:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            if not name or name.casefold() in seen:
+                continue
+            seen.add(name.casefold())
+            entry: dict[str, str] = {"name": name}
+            icon = str(item.get("icon") or "").strip()
+            before = str(item.get("before") or "").strip()
+            if icon:
+                entry["icon"] = icon
+            if before:
+                entry["before"] = before
+            cleaned.append(entry)
+        with self.locked():
+            prefs = self._read_preferences()
+            if cleaned:
+                prefs["studio_empty_tabs"] = cleaned
+            else:
+                prefs.pop("studio_empty_tabs", None)
+            if prefs:
+                self._atomic_write(
+                    self.preferences_path,
+                    json.dumps(prefs, ensure_ascii=False, indent=2) + "\n",
+                )
+            elif self.preferences_path.exists():
+                self.preferences_path.unlink()
+        return self.studio_empty_tabs()
+
     def _prune_backups(self) -> None:
         # Retention applies only to ordinary automatic backups. Manual snapshots,
         # restore protection points and explicitly pinned backups are preserved.

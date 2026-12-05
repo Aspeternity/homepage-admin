@@ -11,7 +11,7 @@ export interface GroupEditorProps {
   editingGroup: StudioGroup | null;
   defaultTab?: string;
   defaultKind?: 'services' | 'bookmarks';
-  onSaved: (next: StudioState) => void;
+  onSaved: (next: StudioState, selectTab?: string) => void;
   onClose: () => void;
 }
 
@@ -79,7 +79,10 @@ export function GroupEditor({
             method: 'POST',
             body: { revision: studio.revision, kind, name: name.trim(), layout },
           });
-      onSaved(next);
+      const nextTab = layout.tab.trim();
+      const prevTab = editingGroup ? editingGroup.layout.tab.trim() : defaultTab.trim();
+      const selectTab = !editingGroup || nextTab !== prevTab ? nextTab || '__common__' : undefined;
+      onSaved(next, selectTab);
       pushToast({
         kind: 'success',
         message: editingGroup ? `分组「${name.trim()}」已更新。` : `已创建分组「${name.trim()}」。`,
@@ -196,38 +199,31 @@ export function GroupEditor({
           </Field>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Field label="所属标签页（Tab）" htmlFor="studio-group-tab">
-            <Input
-              id="studio-group-tab"
-              list="studio-tab-suggestions"
-              value={layout.tab}
-              onChange={(e) => setLayout({ ...layout, tab: e.target.value })}
-              placeholder="留空则在所有标签显示"
-            />
-            <datalist id="studio-tab-suggestions">
-              {studio.tabs.map((t) => (
-                <option key={t.name} value={t.name} />
-              ))}
-            </datalist>
-          </Field>
-
-          <Field label="标签图标（custom.js）" htmlFor="studio-group-tabicon">
-            <Select
-              id="studio-group-tabicon"
-              value={layout.tabIcon}
-              disabled={!layout.tab.trim()}
-              onChange={(e) => setLayout({ ...layout, tabIcon: e.target.value })}
-            >
-              <option value="">默认 / 继承同标签</option>
-              {Object.entries(studio.navigation_icons).map(([k, label]) => (
-                <option key={k} value={k}>
-                  {label} ({k})
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </div>
+        <Field label="所属标签页（Tab）" hint="切换后会将该分组移动到对应导航标签下" htmlFor="studio-group-tab">
+          <Select
+            id="studio-group-tab"
+            value={layout.tab}
+            onChange={(e) => {
+              const nextTab = e.target.value;
+              const matched = studio.tabs.find((t) => t.name === nextTab);
+              setLayout({
+                ...layout,
+                tab: nextTab,
+                tabIcon: matched ? matched.icon || '' : '',
+              });
+            }}
+          >
+            <option value="">未归属标签（在所有标签页显示）</option>
+            {studio.tabs.map((t) => (
+              <option key={t.name} value={t.name}>
+                {t.name}
+              </option>
+            ))}
+            {layout.tab && !studio.tabs.some((t) => t.name === layout.tab) && (
+              <option value={layout.tab}>{layout.tab}</option>
+            )}
+          </Select>
+        </Field>
 
         <Field label="分组图标（可选）">
           <IconPicker value={layout.icon} onChange={(v) => setLayout({ ...layout, icon: v })} fallbackName={name || 'G'} />
@@ -238,7 +234,14 @@ export function GroupEditor({
             <Select
               id="studio-group-style"
               value={layout.style}
-              onChange={(e) => setLayout({ ...layout, style: e.target.value as GroupLayout['style'] })}
+              onChange={(e) => {
+                const nextStyle = e.target.value as GroupLayout['style'];
+                setLayout({
+                  ...layout,
+                  style: nextStyle,
+                  columns: nextStyle === 'column' ? null : layout.columns,
+                });
+              }}
               options={[
                 { value: '', label: '跟随首页默认' },
                 { value: 'row', label: '横排（row）' },
@@ -247,20 +250,27 @@ export function GroupEditor({
             />
           </Field>
 
-          <Field label="列数（1–12）" htmlFor="studio-group-cols">
+          <Field
+            label="列数（1–12）"
+            hint={layout.style === 'column' ? '纵排模式固定每行 1 列' : '设置后自动写入 style: row 并通过 custom.js 同步到 Homepage'}
+            htmlFor="studio-group-cols"
+          >
             <Input
               id="studio-group-cols"
               type="number"
               min={1}
               max={12}
-              value={layout.columns ?? ''}
-              onChange={(e) =>
+              disabled={layout.style === 'column'}
+              value={layout.style === 'column' ? '' : (layout.columns ?? '')}
+              onChange={(e) => {
+                const nextCols = e.target.value ? Number(e.target.value) : null;
                 setLayout({
                   ...layout,
-                  columns: e.target.value ? Number(e.target.value) : null,
-                })
-              }
-              placeholder="自动"
+                  style: nextCols !== null && !layout.style ? 'row' : layout.style,
+                  columns: nextCols,
+                });
+              }}
+              placeholder={layout.style === 'column' ? '固定 1 列' : '留空跟随首页默认'}
             />
           </Field>
         </div>
@@ -272,7 +282,6 @@ export function GroupEditor({
               ['useEqualHeights', '等高卡片', '同行服务卡片保持一致高度'],
               ['initiallyCollapsed', '默认折叠', '加载首页时默认折叠此组'],
               ['iconsOnly', '仅显示图标', '适合书签或极简布局'],
-              ['useGroupColumns', '强制应用此组列数', '通过 custom.js 精确应用列数'],
             ] as const
           ).map(([key, label, help]) => (
             <div key={key} className="px-3.5 py-2.5 rounded-xl border border-line bg-sunken/40">

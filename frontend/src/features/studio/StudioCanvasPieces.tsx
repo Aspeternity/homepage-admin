@@ -99,6 +99,39 @@ export function CardVisualBody({
     );
   }
 
+  if (!isService) {
+    const subtext = bmk?.description || (bmk?.href ? displayHost(bmk.href) : '');
+    return (
+      <div className={cn('flex items-center gap-2.5 min-w-0', isOverlay && 'pointer-events-none')}>
+        <ServiceIcon
+          icon={item.icon}
+          name={item.name}
+          abbr={bmk?.abbr}
+          kind="bookmarks"
+          size="sm"
+        />
+        <span className="font-semibold text-[14.5px] text-fg truncate shrink-0 max-w-[55%] leading-snug">
+          {item.name}
+        </span>
+        {subtext && (
+          <span
+            className={cn(
+              'text-[12.5px] text-faint truncate ml-auto leading-snug',
+              !bmk?.description && 'font-mono'
+            )}
+          >
+            {subtext}
+          </span>
+        )}
+        {bmk && bmk.extra_links && bmk.extra_links.length > 0 && (
+          <Badge tone="info" className="shrink-0">
+            +{bmk.extra_links.length}
+          </Badge>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className={cn('space-y-3 min-w-0', isOverlay && 'pointer-events-none')}>
       <div className="flex items-center gap-3.5 min-w-0">
@@ -243,14 +276,6 @@ export function SortableTabPill({
       )}
       <TabNavIcon icon={tab.icon} className={cn('size-[18px] shrink-0', active ? 'text-accent' : 'text-faint group-hover:text-dim')} />
       <span className="text-[16px] whitespace-nowrap">{tab.name}</span>
-      <span
-        className={cn(
-          'font-mono text-[12.5px] px-2 py-0.5 rounded-full leading-none',
-          active ? 'bg-accent-soft text-accent' : 'bg-raised/90 border border-line text-dim'
-        )}
-      >
-        {tab.group_count}
-      </span>
 
       <button
         type="button"
@@ -303,9 +328,6 @@ export function DroppableUnassignedTab({
     >
       {active && <span className="absolute top-0 left-3 right-3 h-[3px] rounded-b-full bg-fg/40" aria-hidden />}
       <span>未归属标签</span>
-      <span className="font-mono text-[12.5px] px-2 py-0.5 rounded-full bg-raised border border-line text-dim leading-none">
-        {count}
-      </span>
     </button>
   );
 }
@@ -374,6 +396,7 @@ export function SortableItemCard({
   ];
 
   if (viewMode === 'grid') {
+    const isCompactBookmark = !isService && !iconsOnly;
     return (
       <div
         ref={setNodeRef}
@@ -390,7 +413,8 @@ export function SortableItemCard({
           }
         }}
         className={cn(
-          'group relative bg-raised hover:bg-raised border rounded-xl p-5 flex flex-col justify-between transition-[border-color,background-color,box-shadow] select-none shadow-xs',
+          'group relative bg-raised hover:bg-raised border rounded-xl flex flex-col justify-center transition-[border-color,background-color,box-shadow] select-none shadow-xs',
+          isCompactBookmark ? 'px-3 py-2' : 'p-5 justify-between',
           batchMode ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing',
           equalHeight && 'h-full',
           batchSelected
@@ -398,9 +422,9 @@ export function SortableItemCard({
             : 'border-line hover:border-accent/50 hover:shadow-card'
         )}
       >
-        <div className="flex items-start gap-2.5 min-w-0">
+        <div className={cn('flex gap-2.5 min-w-0', isCompactBookmark ? 'items-center' : 'items-start')}>
           {batchMode && (
-            <div className="pt-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+            <div className={cn('shrink-0', !isCompactBookmark && 'pt-1.5')} onClick={(e) => e.stopPropagation()}>
               <Checkbox checked={batchSelected} onChange={onToggleBatch} />
             </div>
           )}
@@ -413,7 +437,10 @@ export function SortableItemCard({
           <div
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-2.5 right-2.5 flex items-center gap-0.5 rounded-xl bg-raised/95 border border-line px-1 py-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shadow-float"
+            className={cn(
+              'absolute flex items-center gap-0.5 rounded-xl bg-raised/95 border border-line px-1 py-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shadow-float',
+              isCompactBookmark ? 'right-1.5 top-1/2 -translate-y-1/2' : 'bottom-2.5 right-2.5'
+            )}
           >
             <IconButton icon={Pencil} label={`编辑 ${item.name}`} size="xs" onClick={onEdit} />
             <Menu
@@ -526,7 +553,7 @@ export function DroppableGroupBody({
       ref={setNodeRef}
       className={cn(
         'transition-colors rounded-b-2xl',
-        viewMode === 'grid' ? 'p-6' : '',
+        viewMode === 'grid' ? (group.kind === 'bookmarks' ? 'p-4' : 'p-6') : '',
         isOver && 'bg-accent-soft/45 ring-2 ring-inset ring-accent/40'
       )}
     >
@@ -540,12 +567,12 @@ export function SortableGroupSection({
   gIdx,
   totalGroups,
   isCollapsed,
-  tabs,
+  canMoveToTab,
   showTabBadge,
   onToggleCollapse,
   onAddItem,
   onMoveDir,
-  onMoveToTab,
+  onOpenMoveToTab,
   onEditGroup,
   children,
 }: {
@@ -553,12 +580,12 @@ export function SortableGroupSection({
   gIdx: number;
   totalGroups: number;
   isCollapsed: boolean;
-  tabs: StudioTab[];
+  canMoveToTab: boolean;
   showTabBadge: boolean;
   onToggleCollapse: () => void;
   onAddItem: () => void;
   onMoveDir: (dir: -1 | 1) => void;
-  onMoveToTab: (targetTab: string) => void;
+  onOpenMoveToTab: () => void;
   onEditGroup: () => void;
   children: React.ReactNode;
 }) {
@@ -574,20 +601,13 @@ export function SortableGroupSection({
   const groupMenuItems = [
     { label: '上移分组', icon: ArrowUp, disabled: gIdx === 0, onSelect: () => onMoveDir(-1) },
     { label: '下移分组', icon: ArrowDown, disabled: gIdx === totalGroups - 1, onSelect: () => onMoveDir(1) },
-    ...(tabs.length > 0
+    ...(canMoveToTab
       ? [
-          ...tabs.map((t, ti) => ({
-            label: `移至标签：${t.name}`,
-            icon: ArrowRightLeft,
-            separator: ti === 0,
-            disabled: group.layout.tab === t.name,
-            onSelect: () => onMoveToTab(t.name),
-          })),
           {
-            label: '解除标签归属（全局显示）',
+            label: '移动至其他标签…',
             icon: ArrowRightLeft,
-            disabled: !group.layout.tab,
-            onSelect: () => onMoveToTab(''),
+            separator: true,
+            onSelect: onOpenMoveToTab,
           },
         ]
       : []),

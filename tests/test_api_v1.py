@@ -349,4 +349,208 @@ def test_api_v1_tabs_create_reorder_rename_and_delete() -> None:
     assert not any(t["name"] == "测试标签A" for t in del_a.json()["tabs"])
 
 
+def test_navigation_icons_synced_across_backend_js_and_frontend() -> None:
+    import re
+    from pathlib import Path
+    from app.api_v1.deps import NAVIGATION_ICONS
+
+    root = Path(__file__).resolve().parent.parent
+    js_text = (root / "app" / "static" / "homepage-navigation.js").read_text(encoding="utf-8")
+    paths_block = re.search(r"const paths = \{([\s\S]*?)\};", js_text)
+    assert paths_block is not None
+    js_keys = set(re.findall(r"^\s*([a-z0-9_]+)\s*:", paths_block.group(1), flags=re.MULTILINE))
+
+    tsx_text = (root / "frontend" / "src" / "features" / "studio" / "TabEditor.tsx").read_text(encoding="utf-8")
+    tsx_block = re.search(r"TAB_ICON_COMPONENTS[\s\S]*?=\s*\{([\s\S]*?)\};", tsx_text)
+    assert tsx_block is not None
+    tsx_keys = set(re.findall(r"^\s*([a-z0-9_]+)\s*:", tsx_block.group(1), flags=re.MULTILINE))
+
+    icon_keys = set(NAVIGATION_ICONS.keys())
+    assert {"grid", "server", "mail", "chat", "activity", "globe", "home", "star"}.issubset(icon_keys)
+    assert {"sparkles", "bot", "brain"}.issubset(icon_keys)
+    assert js_keys == icon_keys
+    assert tsx_keys == icon_keys
+
+
+def test_api_v1_empty_tab_lifecycle_and_promotion() -> None:
+    client = TestClient(app)
+    csrf = _api_login(client)
+    headers = {"x-csrf-token": csrf}
+
+    initial = client.get("/api/v1/studio").json()
+    initial_group_count = len(initial["groups"])
+    rev = initial["revision"]
+
+    # 1. Create empty tab without any default group
+    created = client.post(
+        "/api/v1/studio/tabs",
+        headers=headers,
+        json={
+            "revision": rev,
+            "action": "create",
+            "tab": "AI",
+            "icon": "sparkles",
+            "create_initial_group": False,
+        },
+    )
+    assert created.status_code == 200, created.text
+    c_data = created.json()
+    assert c_data["created_tab"] == "AI"
+    assert c_data["created_group"] is None
+    assert c_data["is_empty"] is True
+    assert len(c_data["groups"]) == initial_group_count
+    ai_tab = next(t for t in c_data["tabs"] if t["name"] == "AI")
+    assert ai_tab["icon"] == "sparkles"
+    assert ai_tab["group_count"] == 0
+    rev = c_data["revision"]
+
+    # Duplicate tab name must be rejected
+    dup = client.post(
+        "/api/v1/studio/tabs",
+        headers=headers,
+        json={"revision": rev, "action": "create", "tab": "ai", "create_initial_group": False},
+    )
+    assert dup.status_code == 400
+
+    # 2. Rename & update icon on empty tab
+    renamed = client.post(
+        "/api/v1/studio/tabs",
+        headers=headers,
+        json={"revision": rev, "action": "rename", "tab": "AI", "new_name": "AI 助手"},
+    )
+    assert renamed.status_code == 200, renamed.text
+    rev = renamed.json()["revision"]
+    icon_upd = client.post(
+        "/api/v1/studio/tabs",
+        headers=headers,
+        json={"revision": rev, "action": "icon", "tab": "AI 助手", "icon": "bot"},
+    )
+    assert icon_upd.status_code == 200, icon_upd.text
+    assert any(t["name"] == "AI 助手" and t["icon"] == "bot" and t["group_count"] == 0 for t in icon_upd.json()["tabs"])
+    rev = icon_upd.json()["revision"]
+
+    # 3. Reorder empty tab to the very front
+    current_tab_names = [t["name"] for t in icon_upd.json()["tabs"]]
+    reordered = ["AI 助手"] + [n for n in current_tab_names if n != "AI 助手"]
+    ro = client.post(
+        "/api/v1/studio/tabs",
+        headers=headers,
+        json={"revision": rev, "action": "reorder", "ordered_tabs": reordered},
+    )
+    assert ro.status_code == 200, ro.text
+    assert ro.json()["tabs"][0]["name"] == "AI 助手"
+    rev = ro.json()["revision"]
+
+    # 4. Create a group inside the empty tab: should promote to YAML, inherit icon='bot', and keep position #0
+    grp_res = client.post(
+        "/api/v1/studio/groups",
+        headers=headers,
+        json={
+            "revision": rev,
+            "kind": "services",
+            "name": "AI 模型服务",
+            "layout": {"tab": "AI 助手"},
+        },
+    )
+    assert grp_res.status_code == 200, grp_res.text
+    g_data = grp_res.json()
+    assert g_data["tabs"][0]["name"] == "AI 助手"
+    assert g_data["tabs"][0]["icon"] == "bot"
+    assert g_data["tabs"][0]["group_count"] == 1
+    assert not any(et["name"] == "AI 助手" for et in store.studio_empty_tabs())
+    assert "bot:" in store.read_text("custom.js")
+    rev = g_data["revision"]
+
+    # 5. Create and delete another empty tab cleanly
+    tmp_empty = client.post(
+        "/api/v1/studio/tabs",
+        headers=headers,
+        json={"revision": rev, "action": "create", "tab": "临时空标签", "icon": "brain"},
+    )
+    assert tmp_empty.status_code == 200, tmp_empty.text
+    assert tmp_empty.json()["is_empty"] is True
+    del_empty = client.post(
+        "/api/v1/studio/tabs",
+        headers=headers,
+        json={"revision": tmp_empty.json()["revision"], "action": "delete", "tab": "临时空标签"},
+    )
+    assert del_empty.status_code == 200, del_empty.text
+    assert not any(t["name"] == "临时空标签" for t in del_empty.json()["tabs"])
+
+    # Cleanup promoted tab + group
+    cleanup = client.post(
+        "/api/v1/studio/tabs",
+        headers=headers,
+        json={"revision": del_empty.json()["revision"], "action": "delete", "tab": "AI 助手", "delete_groups": True},
+    )
+    assert cleanup.status_code == 200, cleanup.text
+    assert not any(t["name"] == "AI 助手" for t in cleanup.json()["tabs"])
+
+
+def test_api_v1_item_move_and_group_columns_sync() -> None:
+    client = TestClient(app)
+    csrf = _api_login(client)
+    headers = {"x-csrf-token": csrf}
+
+    studio = client.get("/api/v1/studio").json()
+    rev = studio["revision"]
+
+    # Create a group specifying columns=2 with empty style & useGroupColumns=False
+    created = client.post(
+        "/api/v1/studio/groups",
+        headers=headers,
+        json={
+            "revision": rev,
+            "kind": "services",
+            "name": "列数同步测试",
+            "layout": {"tab": "列数测试页", "style": "", "columns": 2, "useGroupColumns": False},
+        },
+    )
+    assert created.status_code == 200, created.text
+    data = created.json()
+    grp = next(g for g in data["groups"] if g["name"] == "列数同步测试")
+    # Backend must auto-set style='row' when columns is set and inject custom.js helper
+    assert grp["layout"]["style"] == "row"
+    assert grp["layout"]["columns"] == 2
+    custom_js = store.read_text("custom.js")
+    assert "Homepage Admin navigation icons: begin" in custom_js
+    assert "data-homepage-admin-columns" in custom_js
+    rev = data["revision"]
+
+    # Add two services and verify /api/v1/studio/items/services/move reorders them
+    for svc_name in ("Item Alpha", "Item Beta"):
+        r = client.post(
+            "/api/v1/studio/services",
+            headers=headers,
+            json={"revision": rev, "group_index": grp["index"], "name": svc_name, "href": "https://example.test"},
+        )
+        assert r.status_code == 200, r.text
+        rev = r.json()["revision"]
+
+    moved = client.post(
+        "/api/v1/studio/items/services/move",
+        headers=headers,
+        json={
+            "revision": rev,
+            "source_group": grp["index"],
+            "source_index": 0,
+            "target_group": grp["index"],
+            "target_index": 1,
+        },
+    )
+    assert moved.status_code == 200, moved.text
+    grp_after = next(g for g in moved.json()["groups"] if g["name"] == "列数同步测试")
+    assert [it["name"] for it in grp_after["items"]] == ["Item Beta", "Item Alpha"]
+
+    # Cleanup
+    cleanup = client.post(
+        "/api/v1/studio/tabs",
+        headers=headers,
+        json={"revision": moved.json()["revision"], "action": "delete", "tab": "列数测试页", "delete_groups": True},
+    )
+    assert cleanup.status_code == 200, cleanup.text
+
+
+
+
 

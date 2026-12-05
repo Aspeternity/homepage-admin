@@ -161,7 +161,7 @@ export function StudioPage() {
 
   const [draggingState, setDraggingState] = useState<
     | null
-    | { kind: 'item'; group: StudioGroup; item: ServiceItem | BookmarkItem }
+    | { kind: 'item'; group: StudioGroup; item: ServiceItem | BookmarkItem; width?: number }
     | { kind: 'group'; group: StudioGroup }
     | { kind: 'tab'; tab: StudioTab }
   >(null);
@@ -194,6 +194,11 @@ export function StudioPage() {
     name: string;
     targetGroup: string;
   }>({ open: false, kind: 'services', sourceGroup: 0, sourceIndex: 0, name: '', targetGroup: '' });
+  const [moveGroupModal, setMoveGroupModal] = useState<{
+    open: boolean;
+    group: StudioGroup | null;
+    targetTab: string;
+  }>({ open: false, group: null, targetTab: '' });
 
   const [seedingDemo, setSeedingDemo] = useState(false);
 
@@ -525,11 +530,10 @@ export function StudioPage() {
     }
 
     try {
-      const next = await apiFetch<StudioState>('/studio/items/move', {
+      const next = await apiFetch<StudioState>(`/studio/items/${kind}/move`, {
         method: 'POST',
         body: {
           revision: studio.revision,
-          kind,
           source_group: sourceGroup,
           source_index: sourceIndex,
           target_group: targetGroup,
@@ -598,6 +602,24 @@ export function StudioPage() {
     }
   };
 
+  const openMoveGroupDialog = (group: StudioGroup) => {
+    const currentTab = group.layout.tab || '';
+    const firstOtherTab = studio?.tabs.find((t) => t.name !== currentTab)?.name ?? '';
+    setMoveGroupModal({
+      open: true,
+      group,
+      targetTab: firstOtherTab,
+    });
+  };
+
+  const confirmMoveGroupModal = async () => {
+    const targetGroup = moveGroupModal.group;
+    const nextTab = moveGroupModal.targetTab;
+    setMoveGroupModal((prev) => ({ ...prev, open: false }));
+    if (!targetGroup || (targetGroup.layout.tab || '') === nextTab) return;
+    await handleMoveGroupToTab(targetGroup, nextTab);
+  };
+
   const openMoveItemDialog = (group: StudioGroup, item: ServiceItem | BookmarkItem) => {
     if (group.kind === 'layout') return;
     setMoveItemModal({
@@ -645,7 +667,10 @@ export function StudioPage() {
       if (d?.kind && d.groupIndex !== undefined && d.itemIndex !== undefined) {
         const g = studio.groups.find((x) => x.kind === d.kind && x.index === d.groupIndex);
         const it = g?.items.find((x) => x.index === d.itemIndex);
-        if (g && it) setDraggingState({ kind: 'item', group: g, item: it });
+        if (g && it) {
+          const rectWidth = event.active.rect.current.initial?.width;
+          setDraggingState({ kind: 'item', group: g, item: it, width: rectWidth });
+        }
       }
     }
   };
@@ -850,7 +875,9 @@ export function StudioPage() {
     if (cols <= 1) return 'grid-cols-1';
     if (cols === 2) return 'grid-cols-1 @lg:grid-cols-2';
     if (cols === 3) return 'grid-cols-1 @lg:grid-cols-2 @4xl:grid-cols-3';
-    return 'grid-cols-1 @lg:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4';
+    if (cols === 4) return 'grid-cols-1 @lg:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4';
+    if (cols === 5) return 'grid-cols-1 @lg:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-5';
+    return 'grid-cols-1 @lg:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-6';
   };
 
   return (
@@ -1026,7 +1053,7 @@ export function StudioPage() {
                     </Button>
                   }
                 />
-              ) : studio.groups.length === 0 ? (
+              ) : studio.groups.length === 0 && studio.tabs.length === 0 ? (
                 <div className="space-y-6">
                   <EmptyState
                     icon={Sparkles}
@@ -1092,7 +1119,11 @@ export function StudioPage() {
                 <EmptyState
                   icon={FolderPlus}
                   title={currentTabObj ? `「${currentTabObj.name}」下还没有分组` : '当前视图下暂无分组'}
-                  description="新建一个服务分组或书签分组，即可开始添加应用卡片。"
+                  description={
+                    currentTabObj
+                      ? `新建分组，或将其他标签的分组拖放到上方「${currentTabObj.name}」页签。添加首个分组后，该标签会自动写入 settings.yaml 并在 Homepage 导航栏显示。`
+                      : '新建一个服务分组或书签分组，即可开始添加应用卡片。'
+                  }
                   action={
                     <>
                       <Button
@@ -1134,7 +1165,7 @@ export function StudioPage() {
                         gIdx={gIdx}
                         totalGroups={visibleGroups.length}
                         isCollapsed={isCollapsed}
-                        tabs={studio.tabs}
+                        canMoveToTab={studio.tabs.length > 0}
                         showTabBadge={activeTab === '*' || Boolean(query)}
                         onToggleCollapse={() =>
                           setCollapsedGroups((prev) => ({ ...prev, [group.id]: !prev[group.id] }))
@@ -1147,7 +1178,7 @@ export function StudioPage() {
                           }
                         }}
                         onMoveDir={(dir) => handleMoveGroupDir(group, dir)}
-                        onMoveToTab={(targetTab) => handleMoveGroupToTab(group, targetTab)}
+                        onOpenMoveToTab={() => openMoveGroupDialog(group)}
                         onEditGroup={() => setGroupEditor({ open: true, group })}
                       >
                         {!isCollapsed && (
@@ -1187,7 +1218,13 @@ export function StudioPage() {
                                 items={itemIds}
                                 strategy={viewMode === 'grid' ? rectSortingStrategy : verticalListSortingStrategy}
                               >
-                                <div className={viewMode === 'grid' ? cn('grid gap-4', gridColsClass) : ''}>
+                                <div
+                                  className={
+                                    viewMode === 'grid'
+                                      ? cn('grid', group.kind === 'bookmarks' ? 'gap-2.5' : 'gap-4', gridColsClass)
+                                      : ''
+                                  }
+                                >
                                   {group.items.map((item, idx) => {
                                     const key = `${group.kind}:${group.index}:${item.index}`;
                                     const dndId = stableItemIds.get(key) || `item:${key}`;
@@ -1258,11 +1295,22 @@ export function StudioPage() {
         {createPortal(
           <DragOverlay dropAnimation={{ duration: 160, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }}>
             {draggingState?.kind === 'item' && (
-              <div className="bg-raised border-2 border-accent rounded-xl p-5 w-80 shadow-overlay">
+              <div
+                style={draggingState.width ? { width: draggingState.width } : undefined}
+                className={cn(
+                  'bg-raised border-2 border-accent rounded-xl shadow-overlay',
+                  viewMode === 'list'
+                    ? 'px-5 py-3.5'
+                    : draggingState.group.kind === 'bookmarks' && !draggingState.group.layout.iconsOnly
+                      ? 'px-3 py-2'
+                      : 'p-5'
+                )}
+              >
                 <CardVisualBody
                   group={draggingState.group}
                   item={draggingState.item}
                   catalog={catalog}
+                  iconsOnly={viewMode === 'grid' && Boolean(draggingState.group.layout.iconsOnly)}
                   isOverlay
                 />
               </div>
@@ -1347,9 +1395,9 @@ export function StudioPage() {
         editingGroup={groupEditor.group}
         defaultTab={defaultNewGroupTab}
         defaultKind={groupEditor.defaultKind || 'services'}
-        onSaved={(next) => {
+        onSaved={(next, selectTab) => {
           setStudio(next);
-          syncActiveTab(next);
+          syncActiveTab(next, selectTab);
         }}
         onClose={() => setGroupEditor({ open: false, group: null })}
       />
@@ -1384,6 +1432,48 @@ export function StudioPage() {
         }}
         onClose={() => setTabEditor({ open: false, tab: null })}
       />
+
+      <Modal
+        open={moveGroupModal.open}
+        onClose={() => setMoveGroupModal((prev) => ({ ...prev, open: false }))}
+        size="sm"
+        icon={ArrowRightLeft}
+        title={moveGroupModal.group ? `移动分组「${moveGroupModal.group.name}」到其他标签` : '移动分组'}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setMoveGroupModal((prev) => ({ ...prev, open: false }))}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              onClick={confirmMoveGroupModal}
+              disabled={!moveGroupModal.group || (moveGroupModal.group.layout.tab || '') === moveGroupModal.targetTab}
+            >
+              确认移动
+            </Button>
+          </>
+        }
+      >
+        <Field label="选择目标标签页">
+          <Select
+            value={moveGroupModal.targetTab}
+            onChange={(e) => setMoveGroupModal((prev) => ({ ...prev, targetTab: e.target.value }))}
+          >
+            {studio.tabs.map((t) => {
+              const isCurrent = moveGroupModal.group?.layout.tab === t.name;
+              return (
+                <option key={t.name} value={t.name} disabled={isCurrent}>
+                  {t.name}
+                  {isCurrent ? '（当前）' : ''}
+                </option>
+              );
+            })}
+            <option value="" disabled={!moveGroupModal.group?.layout.tab}>
+              未归属标签（全局显示）{!moveGroupModal.group?.layout.tab ? '（当前）' : ''}
+            </option>
+          </Select>
+        </Field>
+      </Modal>
 
       <Modal
         open={moveItemModal.open}

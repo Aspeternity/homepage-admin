@@ -25,6 +25,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
 from .api_v1 import api_v1_router
+from .api_v1.deps import NAVIGATION_ICONS, layout_needs_navigation_script
 from .composer import KINDS, STRUCTURE_FILES, edit_group, group_url, layout_mapping, set_layout, structure
 from .auth_store import AuthError, auth_store
 from .docker_client import (
@@ -3352,21 +3353,10 @@ HOMEPAGE_QUICKLAUNCH_PROVIDERS = ["google", "duckduckgo", "bing", "baidu", "brav
 HOMEPAGE_MOBILE_BUTTON_POSITIONS = ["top-left", "top-right", "bottom-left", "bottom-right"]
 
 
-NAVIGATION_ICONS = {
-    "grid": "应用", "server": "服务器", "mail": "邮件", "chat": "论坛",
-    "activity": "状态", "globe": "网站", "home": "主页", "star": "收藏",
-}
-
-
 def navigation_icon_script(data: dict) -> str | None:
     start = "/* Homepage Admin navigation icons: begin */"
     end = "/* Homepage Admin navigation icons: end */"
-    needs_helper = any(
-        isinstance(config, dict) and (
-            config.get("useGroupColumns") is True or config.get("tab") and str(config.get("tabIcon")) in NAVIGATION_ICONS
-        )
-        for config in layout_mapping(data.get("layout")).values()
-    )
+    needs_helper = layout_needs_navigation_script(data)
     current = store.load("custom.js")
     if not needs_helper:
         if start in current and end in current and current.count(start) == 1 and current.count(end) == 1 and current.index(start) < current.index(end):
@@ -3795,8 +3785,9 @@ async def preview_settings_change(request: Request, _: None = Depends(auth_guard
     try:
         current = store.load("settings.yaml")
         proposed = _build_settings_change(form)
-        update_icon_script = navigation_icon_script(proposed) is not None
-        if not settings_changed(current, proposed) and not update_icon_script:
+        changed = settings_changed(current, proposed)
+        update_icon_script = changed and navigation_icon_script(proposed) is not None
+        if not changed and not update_icon_script:
             return JSONResponse({"ok": True, "changed": False, "diff": "无实际变化。"})
         before = store.dump(mask_secrets(current)).splitlines()
         after = store.dump(mask_secrets(proposed)).splitlines()
@@ -3819,14 +3810,13 @@ async def save_settings(request: Request, _: None = Depends(auth_guard)) -> Redi
     try:
         old = store.load("settings.yaml")
         data = _build_settings_change(form)
-        script = navigation_icon_script(data)
-        if not settings_changed(old, data) and script is None:
+        changed = settings_changed(old, data)
+        if not changed:
             return redirect(target, ok="未检测到设置变化：settings.yaml 未写入，也没有生成新备份。")
-        changes = {}
+        changes = {"settings.yaml": store.dump(data)}
+        script = navigation_icon_script(data)
         if script is not None:
             changes["custom.js"] = script
-        if settings_changed(old, data):
-            changes["settings.yaml"] = store.dump(data)
         store.commit_edit(changes, STRUCTURE_FILES, revision, actor(request), "update settings")
         return redirect(target, ok="页面设置已保存。请在 Homepage 右下角点击刷新图标使设置重新生成。")
     except (ConfigError, OSError) as exc:

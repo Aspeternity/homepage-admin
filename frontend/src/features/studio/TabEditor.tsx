@@ -1,29 +1,71 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  Bookmark,
+  BookOpen,
+  Bot,
+  Brain,
+  Cloud,
+  Code2,
+  Compass,
+  Cpu,
+  Database,
+  Download,
+  Film,
+  Folder,
+  Gamepad2,
   Globe,
   Home,
+  Image,
   LayoutGrid,
   Mail,
   MessageSquare,
+  Music,
   Server,
+  Shield,
+  Sparkles,
   Star,
+  Terminal,
   Trash2,
+  Wifi,
+  Wrench,
+  Zap,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import type { StudioState, StudioTab } from '@/types';
-import { Button, Callout, cn, Field, Input, Modal, Select, useConfirm } from '@/ui';
+import { Button, Callout, cn, Field, Input, Modal, Select, Switch, useConfirm } from '@/ui';
 
 export const TAB_ICON_COMPONENTS: Record<string, React.ComponentType<{ className?: string }>> = {
+  home: Home,
   grid: LayoutGrid,
+  star: Star,
+  sparkles: Sparkles,
+  bot: Bot,
+  brain: Brain,
   server: Server,
+  cpu: Cpu,
+  database: Database,
+  cloud: Cloud,
+  wifi: Wifi,
+  shield: Shield,
+  activity: Activity,
+  terminal: Terminal,
+  code: Code2,
+  wrench: Wrench,
+  folder: Folder,
+  download: Download,
+  globe: Globe,
+  film: Film,
+  music: Music,
+  image: Image,
+  book: BookOpen,
+  gamepad: Gamepad2,
   mail: Mail,
   chat: MessageSquare,
-  activity: Activity,
-  globe: Globe,
-  home: Home,
-  star: Star,
+  bookmark: Bookmark,
+  compass: Compass,
+  zap: Zap,
 };
 
 export function TabNavIcon({ icon, className = 'size-4' }: { icon?: string; className?: string }) {
@@ -46,6 +88,7 @@ export function TabEditor({ open, studio, editingTab, onSaved, onClose }: TabEdi
   const confirm = useConfirm();
   const [name, setName] = useState('');
   const [icon, setIcon] = useState('');
+  const [createInitialGroup, setCreateInitialGroup] = useState(false);
   const [initialGroupName, setInitialGroupName] = useState('');
   const [initialGroupKind, setInitialGroupKind] = useState<'services' | 'bookmarks'>('services');
   const [initialColumns, setInitialColumns] = useState(4);
@@ -56,9 +99,11 @@ export function TabEditor({ open, studio, editingTab, onSaved, onClose }: TabEdi
     if (editingTab) {
       setName(editingTab.name);
       setIcon(editingTab.icon || '');
+      setCreateInitialGroup(false);
     } else {
       setName('');
-      setIcon('server');
+      setIcon('');
+      setCreateInitialGroup(false);
       setInitialGroupName('');
       setInitialGroupKind('services');
       setInitialColumns(4);
@@ -72,14 +117,15 @@ export function TabEditor({ open, studio, editingTab, onSaved, onClose }: TabEdi
     setSaving(true);
     try {
       if (!editingTab) {
-        const next = await apiFetch<StudioState & { created_tab?: string }>('/studio/tabs', {
+        const next = await apiFetch<StudioState & { created_tab?: string; is_empty?: boolean }>('/studio/tabs', {
           method: 'POST',
           body: {
             revision: studio.revision,
             action: 'create',
             tab: trimmed,
             icon,
-            initial_group_name: initialGroupName.trim(),
+            create_initial_group: createInitialGroup,
+            initial_group_name: createInitialGroup ? initialGroupName.trim() : '',
             initial_group_kind: initialGroupKind,
             initial_columns: initialColumns,
           },
@@ -87,7 +133,9 @@ export function TabEditor({ open, studio, editingTab, onSaved, onClose }: TabEdi
         onSaved(next, next.created_tab || trimmed);
         pushToast({
           kind: 'success',
-          message: `已创建标签「${trimmed}」，Homepage 将同步显示该标签。`,
+          message: next.is_empty
+            ? `已创建空标签「${trimmed}」，添加或拖入首个分组后将显示在 Homepage 导航栏。`
+            : `已创建标签「${trimmed}」及初始分组，Homepage 将同步显示该标签。`,
           undoBackupId: next.backup_id,
           onUndoSuccess: async () => onSaved(await apiFetch<StudioState>('/studio')),
         });
@@ -141,13 +189,20 @@ export function TabEditor({ open, studio, editingTab, onSaved, onClose }: TabEdi
 
   const handleDeleteTab = async (deleteGroups: boolean) => {
     if (!editingTab) return;
+    const isEmpty = editingTab.group_count === 0;
     const ok = await confirm({
-      title: deleteGroups ? `删除标签「${editingTab.name}」及分组？` : `移除标签「${editingTab.name}」？`,
-      message: deleteGroups
-        ? `将同时删除该标签下的 ${editingTab.group_count} 个分组及全部卡片（删除后可通过通知栏一键撤销）。`
-        : `将移除该标签，其下的 ${editingTab.group_count} 个分组会保留至「未归属标签」。`,
-      confirmText: deleteGroups ? '确认删除' : '确认移除',
-      danger: deleteGroups,
+      title: isEmpty
+        ? `删除空标签「${editingTab.name}」？`
+        : deleteGroups
+          ? `删除标签「${editingTab.name}」及分组？`
+          : `移除标签「${editingTab.name}」？`,
+      message: isEmpty
+        ? '该标签下暂无分组，删除后不会影响任何已有分组和卡片。'
+        : deleteGroups
+          ? `将同时删除该标签下的 ${editingTab.group_count} 个分组及全部卡片（删除后可通过通知栏一键撤销）。`
+          : `将移除该标签，其下的 ${editingTab.group_count} 个分组会保留至「未归属标签」。`,
+      confirmText: isEmpty || deleteGroups ? '确认删除' : '确认移除',
+      danger: isEmpty || deleteGroups,
       requireText: deleteGroups && editingTab.group_count > 0 ? editingTab.name : undefined,
     });
     if (!ok) return;
@@ -166,9 +221,11 @@ export function TabEditor({ open, studio, editingTab, onSaved, onClose }: TabEdi
       onSaved(next, fallbackTab);
       pushToast({
         kind: 'success',
-        message: deleteGroups
-          ? `已删除标签「${editingTab.name}」及其包含的分组。`
-          : `已移除标签「${editingTab.name}」，原有分组已保留至未归属标签。`,
+        message: isEmpty
+          ? `已删除空标签「${editingTab.name}」。`
+          : deleteGroups
+            ? `已删除标签「${editingTab.name}」及其包含的分组。`
+            : `已移除标签「${editingTab.name}」，原有分组已保留至未归属标签。`,
         undoBackupId: next.backup_id,
         onUndoSuccess: async () => onSaved(await apiFetch<StudioState>('/studio')),
       });
@@ -189,12 +246,23 @@ export function TabEditor({ open, studio, editingTab, onSaved, onClose }: TabEdi
       description={
         editingTab
           ? '修改标签名称与图标，同步更新 Homepage 顶部/底部标签栏'
-          : '创建标签后会同步写入 settings.yaml 与初始分组，Homepage 立即显示该标签'
+          : '支持直接创建空标签；添加或拖入首个分组后将自动写入 settings.yaml 并在 Homepage 显示'
       }
       footer={
         <div className="w-full flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            {editingTab && (
+            {editingTab && editingTab.group_count === 0 && (
+              <Button
+                size="sm"
+                variant="outline-danger"
+                icon={Trash2}
+                disabled={saving}
+                onClick={() => handleDeleteTab(false)}
+              >
+                删除空标签
+              </Button>
+            )}
+            {editingTab && editingTab.group_count > 0 && (
               <>
                 <Button size="sm" variant="secondary" disabled={saving} onClick={() => handleDeleteTab(false)}>
                   移除标签（保留分组）
@@ -228,13 +296,13 @@ export function TabEditor({ open, studio, editingTab, onSaved, onClose }: TabEdi
             id="studio-tab-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="例如：本地服务、邮箱与 AI、PT网站、运行状态"
+            placeholder="例如：AI、本地服务、影音媒体、开发工具"
             autoFocus
             required
           />
         </Field>
 
-        <Field label="标签图标" hint="通过 custom.js 注入到 Homepage 导航标签栏">
+        <Field label="标签图标" hint="共 29 个内置图标，通过 custom.js 注入到 Homepage 导航标签栏">
           <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
             <button
               type="button"
@@ -268,41 +336,54 @@ export function TabEditor({ open, studio, editingTab, onSaved, onClose }: TabEdi
         </Field>
 
         {!editingTab && (
-          <div className="rounded-xl bg-sunken/60 border border-line p-4 space-y-3">
-            <Field label="首个默认分组名称" hint="留空则与标签同名" htmlFor="studio-tab-init-group">
-              <Input
-                id="studio-tab-init-group"
-                value={initialGroupName}
-                onChange={(e) => setInitialGroupName(e.target.value)}
-                placeholder={name.trim() ? `默认：${name.trim()}` : '例如：影音与下载'}
-              />
-            </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="初始分组类型" htmlFor="studio-tab-init-kind">
-                <Select
-                  id="studio-tab-init-kind"
-                  value={initialGroupKind}
-                  onChange={(e) => setInitialGroupKind(e.target.value as 'services' | 'bookmarks')}
-                  options={[
-                    { value: 'services', label: '服务分组 (services.yaml)' },
-                    { value: 'bookmarks', label: '书签分组 (bookmarks.yaml)' },
-                  ]}
-                />
-              </Field>
-              <Field label="每行卡片列数" htmlFor="studio-tab-init-cols">
-                <Select
-                  id="studio-tab-init-cols"
-                  value={String(initialColumns)}
-                  onChange={(e) => setInitialColumns(Number(e.target.value))}
-                  options={[2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: `${n} 列` }))}
-                />
-              </Field>
-            </div>
+          <div className="rounded-xl bg-sunken/55 border border-line p-4 space-y-3.5">
+            <Switch
+              id="studio-tab-create-init-group"
+              checked={createInitialGroup}
+              onChange={setCreateInitialGroup}
+              label="同时创建一个初始分组（可选）"
+              description="默认仅创建空标签，稍后可随时在标签内新建或拖入分组；添加首个分组后才会写入 settings.yaml 并在 Homepage 显示"
+            />
+            {createInitialGroup && (
+              <div className="pt-3 border-t border-line/80 space-y-3">
+                <Field label="初始分组名称" hint="留空则与标签同名" htmlFor="studio-tab-init-group">
+                  <Input
+                    id="studio-tab-init-group"
+                    value={initialGroupName}
+                    onChange={(e) => setInitialGroupName(e.target.value)}
+                    placeholder={name.trim() ? `默认：${name.trim()}` : '例如：大模型工具'}
+                  />
+                </Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="初始分组类型" htmlFor="studio-tab-init-kind">
+                    <Select
+                      id="studio-tab-init-kind"
+                      value={initialGroupKind}
+                      onChange={(e) => setInitialGroupKind(e.target.value as 'services' | 'bookmarks')}
+                      options={[
+                        { value: 'services', label: '服务分组 (services.yaml)' },
+                        { value: 'bookmarks', label: '书签分组 (bookmarks.yaml)' },
+                      ]}
+                    />
+                  </Field>
+                  <Field label="每行卡片列数" htmlFor="studio-tab-init-cols">
+                    <Select
+                      id="studio-tab-init-cols"
+                      value={String(initialColumns)}
+                      onChange={(e) => setInitialColumns(Number(e.target.value))}
+                      options={[2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: `${n} 列` }))}
+                    />
+                  </Field>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
         {editingTab && editingTab.group_count === 0 && (
-          <Callout tone="info">当前标签下暂无分组，可直接移除或在画布中向其添加分组。</Callout>
+          <Callout tone="info">
+            当前标签暂无分组，暂未写入 settings.yaml。新建或拖入至少一个分组后，Homepage 导航栏将自动显示该标签。
+          </Callout>
         )}
       </form>
     </Modal>
